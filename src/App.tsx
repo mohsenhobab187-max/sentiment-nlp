@@ -1,15 +1,20 @@
-import React, { Component, ErrorInfo, ReactNode, useEffect, useState } from 'react';
-import { motion } from 'motion/react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
-  Upload,
-  MessageSquare,
+  CheckCircle2,
+  Cpu,
+  FileDown,
+  FlaskConical,
+  FolderPlus,
   HeartPulse,
   Layers,
-  Tags,
-  CheckSquare,
-  FileBarChart,
+  MessageSquareText,
+  Network,
   RefreshCw,
+  Settings,
+  ShieldCheck,
+  Sparkles,
+  UploadCloud,
 } from 'lucide-react';
 import { AspectPage } from './components/AspectPage';
 import { DashboardPage } from './components/DashboardPage';
@@ -17,515 +22,575 @@ import { EmotionPage } from './components/EmotionPage';
 import { EvaluationPage } from './components/EvaluationPage';
 import { ImportDataPage } from './components/ImportDataPage';
 import { ReportPage } from './components/ReportPage';
+import { SandboxPage } from './components/SandboxPage';
 import { SentimentPage } from './components/SentimentPage';
+import { SettingsPage } from './components/SettingsPage';
 import { TopicPage } from './components/TopicPage';
+import { SAMPLE_ANNOTATIONS, SAMPLE_FARSI_ROWS } from './data/sampleDataset';
 import { DEFAULT_ASPECT_DEFINITIONS } from './engines/aspect';
+import { computeEvaluationReport } from './engines/evaluation';
+import { computeIntegratedInsights } from './engines/integrated';
 import {
   executeSmartOrLightPipeline,
   getDefaultEngineSettings,
+  PipelineProgress,
+  runAnalysisPipeline,
 } from './engines/pipeline';
-import {
-  mergeTopicsInProject,
-  renameTopicInProject,
-  splitTopicInProject,
-} from './engines/topicModeling';
-import { toPersianDigits } from './engines/preprocessing';
-import {
-  createStarterProject,
-  deleteProjectById,
-  loadAllProjects,
-  saveProject,
-} from './services/projectStorage';
+import { loadAllProjects, saveProjectRecord } from './services/projectStorage';
 import {
   CustomAspectDef,
   CustomLexiconEntry,
   EngineSettings,
-  HumanAnnotation,
-  ProjectData,
+  ModelsStatusResponse,
+  ProjectRecord,
   RawInputRow,
+  SentimentLabel,
+  SmartModelId,
 } from './types/farsiInsight';
 
-class WorkspaceErrorBoundary extends Component<
-  { children: ReactNode },
-  { hasError: boolean; message: string }
-> {
-  constructor(props: { children: ReactNode }) {
-    super(props);
-    this.state = { hasError: false, message: '' };
-  }
+type NavTab =
+  | 'dashboard'
+  | 'sandbox'
+  | 'import'
+  | 'sentiment'
+  | 'emotion'
+  | 'aspect'
+  | 'topic'
+  | 'evaluation'
+  | 'report'
+  | 'settings';
 
-  static getDerivedStateFromError(error: Error) {
-    return { hasError: true, message: error?.message || 'خطای غیرمنتظره در نمایش صفحه' };
-  }
+const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof BarChart3 }> = [
+  { id: 'dashboard', label: 'داشبورد یکپارچه', icon: BarChart3 },
+  { id: 'sandbox', label: 'آزمایشگر فوری متن', icon: FlaskConical },
+  { id: 'import', label: 'ورود داده و مدل‌ها', icon: UploadCloud },
+  { id: 'sentiment', label: 'تحلیل احساسات', icon: MessageSquareText },
+  { id: 'emotion', label: 'تشخیص هیجان‌ها', icon: HeartPulse },
+  { id: 'aspect', label: 'تحلیل جنبه‌ها (ABSA)', icon: Layers },
+  { id: 'topic', label: 'مدل‌سازی موضوعات', icon: Network },
+  { id: 'evaluation', label: 'دقت و مقایسه موتورها', icon: ShieldCheck },
+  { id: 'report', label: 'خروجی و گزارش', icon: FileDown },
+  { id: 'settings', label: 'تنظیمات و واژه‌نامه', icon: Settings },
+];
 
-  componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error('Farsi Insight UI error:', error, info);
-  }
+function createDefaultSampleProject(): ProjectRecord {
+  const settings = getDefaultEngineSettings();
+  const res = runAnalysisPipeline({
+    rawRows: SAMPLE_FARSI_ROWS,
+    settings,
+    customAspects: DEFAULT_ASPECT_DEFINITIONS,
+    customLexicon: [],
+    annotations: SAMPLE_ANNOTATIONS,
+  });
 
-  render() {
-    if (this.state.hasError) {
-      return (
-        <div className="min-h-screen bg-[#F4F6FA] flex items-center justify-center p-6" dir="rtl">
-          <div className="bg-white border border-slate-200 rounded-xl p-8 max-w-md w-full space-y-4 shadow-sm">
-            <h1 className="text-lg font-bold text-slate-900">بروز خطای غیرمنتظره</h1>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              در پردازش یا نمایش اطلاعات پروژه مشکلی پیش آمد. می‌توانید محیط را بازیابی کنید بدون آنکه داده‌های محلی شما از بین بروند.
-            </p>
-            <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-md p-2.5 font-mono-num">
-              {this.state.message}
-            </div>
-            <button
-              type="button"
-              onClick={() => this.setState({ hasError: false, message: '' })}
-              className="px-4 py-2 text-xs font-medium bg-blue-700 text-white rounded-lg hover:bg-blue-800 transition-colors"
-            >
-              تلاش مجدد و بازگشت به سامانه
-            </button>
-          </div>
-        </div>
-      );
-    }
-    return this.props.children;
-  }
+  const now = new Date().toISOString();
+  return {
+    id: 'proj_sample_voc',
+    name: 'پروژه نمونه تحلیل بازخورد مشتریان',
+    description: '۳۲ نظر واقعی فارسی با برچسب‌های طلایی برای ارزیابی دقیق',
+    createdAt: now,
+    updatedAt: now,
+    settings,
+    documents: res.documents,
+    topics: res.topics,
+    customAspects: DEFAULT_ASPECT_DEFINITIONS,
+    customLexicon: [],
+    annotations: SAMPLE_ANNOTATIONS,
+    metrics: res.metrics,
+  };
 }
 
-const FarsiInsightEmblem: React.FC = () => (
-  <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true" className="shrink-0">
-    <rect x="1" y="1" width="26" height="26" rx="7" fill="#1E3A8A" stroke="#3B82F6" strokeOpacity="0.4" />
-    <path d="M14 6L21 14L14 22L7 14L14 6Z" stroke="#E2E8F0" strokeWidth="1.6" />
-    <path d="M14 9.5L17.5 14L14 18.5L10.5 14L14 9.5Z" fill="#60A5FA" />
-  </svg>
-);
+export default function App() {
+  const [projects, setProjects] = useState<ProjectRecord[]>(() => [createDefaultSampleProject()]);
+  const [activeProjectId, setActiveProjectId] = useState<string>('proj_sample_voc');
+  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [sentimentSearch, setSentimentSearch] = useState('');
 
-const NAV_ITEMS = [
-  { id: 'dashboard', label: 'داشبورد مدیریتی', icon: BarChart3 },
-  { id: 'import', label: 'ورود داده و پروژه', icon: Upload },
-  { id: 'sentiment', label: 'تحلیل احساسات', icon: MessageSquare },
-  { id: 'emotions', label: 'تحلیل هیجانات', icon: HeartPulse },
-  { id: 'aspects', label: 'تحلیل جنبه‌ای (ABSA)', icon: Layers },
-  { id: 'topics', label: 'تحلیل موضوعات', icon: Tags },
-  { id: 'evaluation', label: 'کنترل کیفیت و ارزیابی', icon: CheckSquare },
-  { id: 'report', label: 'گزارش نهایی و مستندات', icon: FileBarChart },
-] as const;
+  const [modelsStatus, setModelsStatus] = useState<ModelsStatusResponse | null>(null);
+  const [isWarmingModel, setIsWarmingModel] = useState(false);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [progress, setProgress] = useState<PipelineProgress | null>(null);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
-type NavTabId = (typeof NAV_ITEMS)[number]['id'];
-
-function WorkspaceApp() {
-  const [projects, setProjects] = useState<ProjectData[]>([]);
-  const [activeProjectId, setActiveProjectId] = useState<string>('');
-  const [activeTab, setActiveTab] = useState<NavTabId>('dashboard');
-  const [isLoading, setIsLoading] = useState(true);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [engineError, setEngineError] = useState<string | null>(null);
+  const fetchModelsStatus = async () => {
+    try {
+      const res = await fetch('/api/models/status');
+      if (res.ok) {
+        const data = (await res.json()) as ModelsStatusResponse;
+        setModelsStatus(data);
+      }
+    } catch {
+      // Offline / local fallback
+    }
+  };
 
   useEffect(() => {
     let mounted = true;
-    loadAllProjects()
-      .then((loaded) => {
-        if (!mounted) return;
-        const list = loaded.length > 0 ? loaded : [createStarterProject()];
-        setProjects(list);
-        setActiveProjectId(list[0].id);
-        setIsLoading(false);
-      })
-      .catch(() => {
-        if (!mounted) return;
-        const starter = createStarterProject();
-        setProjects([starter]);
-        setActiveProjectId(starter.id);
-        setIsLoading(false);
-      });
+    (async () => {
+      const stored = await loadAllProjects();
+      if (mounted && stored.length > 0) {
+        setProjects(stored);
+        setActiveProjectId(stored[0].id);
+      }
+      await fetchModelsStatus();
+    })();
     return () => {
       mounted = false;
     };
   }, []);
 
-  const activeProject =
-    projects.find((p) => p.id === activeProjectId) || projects[0] || null;
+  const activeProject = useMemo(
+    () => projects.find((p) => p.id === activeProjectId) || projects[0],
+    [projects, activeProjectId]
+  );
 
-  const persistUpdatedProject = async (updated: ProjectData) => {
+  const insights = useMemo(
+    () => computeIntegratedInsights(activeProject.documents, activeProject.topics),
+    [activeProject.documents, activeProject.topics]
+  );
+
+  const evaluation = useMemo(
+    () => computeEvaluationReport(activeProject.documents, activeProject.annotations),
+    [activeProject.documents, activeProject.annotations]
+  );
+
+  const commitProjectUpdate = (updated: ProjectRecord) => {
     setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-    await saveProject(updated);
+    void saveProjectRecord(updated);
   };
 
-  const reRunPipeline = async (
-    proj: ProjectData,
-    overrides: Partial<ProjectData> = {},
+  const runPipelineForProject = async (
+    baseProject: ProjectRecord,
     rawRows?: RawInputRow[],
     forceReanalyze = true
   ) => {
-    setIsProcessing(true);
-    setEngineError(null);
+    setErrorBanner(null);
+    setIsAnalyzing(true);
+    setProgress(
+      baseProject.settings.engineTier === 'smart'
+        ? { stage: 'در حال آماده‌سازی مدل فارسی...', completed: 0, total: 100, percent: 5 }
+        : null
+    );
     try {
-      const merged: ProjectData = { ...proj, ...overrides };
-      const result = await executeSmartOrLightPipeline({
-        rawRows,
-        existingDocs: rawRows ? undefined : merged.documents,
-        settings: merged.settings,
-        customAspects: merged.customAspects,
-        customLexicon: merged.customLexicon,
-        annotations: merged.annotations,
-        forceReanalyze,
-      });
+      const res = await executeSmartOrLightPipeline(
+        {
+          rawRows,
+          existingDocs: rawRows ? undefined : baseProject.documents,
+          settings: baseProject.settings,
+          customAspects: baseProject.customAspects,
+          customLexicon: baseProject.customLexicon,
+          annotations: baseProject.annotations,
+          forceReanalyze,
+        },
+        (p) => setProgress(p)
+      );
 
-      const finalProject: ProjectData = {
-        ...merged,
-        documents: result.documents,
-        topics: result.topics,
-        metrics: result.metrics,
+      const updated: ProjectRecord = {
+        ...baseProject,
         updatedAt: new Date().toISOString(),
+        documents: res.documents,
+        topics: res.topics,
+        metrics: res.metrics,
       };
-      await persistUpdatedProject(finalProject);
+      commitProjectUpdate(updated);
+      await fetchModelsStatus();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'خطا در اجرای موتور تحلیل';
-      setEngineError(msg);
+      const msg = err instanceof Error ? err.message : 'خطای ناشناخته در اجرای موتور تحلیل';
+      setErrorBanner(msg);
     } finally {
-      setIsProcessing(false);
+      setIsAnalyzing(false);
+      setTimeout(() => setProgress(null), 600);
     }
   };
 
-  const handleSwitchEngineTier = (tier: 'light' | 'smart') => {
-    if (!activeProject || activeProject.settings.engineTier === tier) return;
-    const nextSettings: EngineSettings = { ...activeProject.settings, engineTier: tier };
-    reRunPipeline(activeProject, { settings: nextSettings }, undefined, true);
+  const handleEngineSwitch = async (
+    tier: EngineSettings['engineTier'],
+    smartModelId?: SmartModelId
+  ) => {
+    const nextSettings: EngineSettings = {
+      ...activeProject.settings,
+      engineTier: tier,
+      smartModelId: smartModelId || activeProject.settings.smartModelId,
+    };
+    const nextProj: ProjectRecord = { ...activeProject, settings: nextSettings };
+    commitProjectUpdate(nextProj);
+    await runPipelineForProject(nextProj, undefined, true);
   };
 
-  const handleIngestRows = async (rows: RawInputRow[], mode: 'append' | 'replace') => {
-    if (!activeProject) return;
-    if (mode === 'replace') {
-      await reRunPipeline(activeProject, {}, rows, true);
-    } else {
-      const existingAsRaw: RawInputRow[] = activeProject.documents.map((d) => ({
-        id: d.id,
-        text: d.originalText,
-        source: d.source,
-        date: d.date,
-      }));
-      const combined = [...existingAsRaw, ...rows];
-      await reRunPipeline(activeProject, {}, combined, false);
+  const handleWarmupModel = async (target: SmartModelId | 'all') => {
+    setIsWarmingModel(true);
+    setErrorBanner(null);
+    try {
+      const resp = await fetch('/api/models/warmup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ smartModelId: target }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || 'خطا در دانلود یا کش مدل');
+      }
+      setModelsStatus(data as ModelsStatusResponse);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'خطا در آماده‌سازی مدل');
+    } finally {
+      setIsWarmingModel(false);
     }
-    setActiveTab('dashboard');
   };
 
-  const handleCreateProject = async (name: string, description: string) => {
+  const handleClearModelCache = async () => {
+    setIsWarmingModel(true);
+    try {
+      const resp = await fetch('/api/models/clear-cache', { method: 'POST' });
+      const data = await resp.json();
+      setModelsStatus(data as ModelsStatusResponse);
+    } finally {
+      setIsWarmingModel(false);
+    }
+  };
+
+  const handleCreateProject = () => {
     const now = new Date().toISOString();
-    const newProj: ProjectData = {
-      id: `proj_${Date.now()}`,
-      name,
-      description,
+    const id = `proj_${Date.now()}`;
+    const blank: ProjectRecord = {
+      id,
+      name: `پروژه جدید ${projects.length + 1}`,
+      description: 'پروژه تحلیل متون فارسی',
       createdAt: now,
       updatedAt: now,
       settings: getDefaultEngineSettings(),
-      customAspects: DEFAULT_ASPECT_DEFINITIONS,
-      customLexicon: [],
       documents: [],
       topics: [],
+      customAspects: DEFAULT_ASPECT_DEFINITIONS,
+      customLexicon: [],
       annotations: {},
       metrics: null,
     };
-    setProjects((prev) => [newProj, ...prev]);
-    setActiveProjectId(newProj.id);
-    await saveProject(newProj);
+    setProjects((prev) => [blank, ...prev]);
+    setActiveProjectId(id);
+    setActiveTab('import');
+    void saveProjectRecord(blank);
   };
 
-  const handleDeleteProject = async (id: string) => {
-    const remaining = projects.filter((p) => p.id !== id);
-    setProjects(remaining);
-    if (activeProjectId === id && remaining[0]) {
-      setActiveProjectId(remaining[0].id);
-    }
-    await deleteProjectById(id);
+  const handleImportRows = (rows: RawInputRow[], replaceExisting: boolean) => {
+    const existingAsRows: RawInputRow[] = replaceExisting
+      ? []
+      : activeProject.documents.map((d) => ({
+          id: d.id,
+          text: d.originalText,
+          source: d.source,
+          date: d.date,
+        }));
+    const merged = [...existingAsRows, ...rows];
+    void runPipelineForProject(activeProject, merged, true);
+    setActiveTab('dashboard');
   };
 
-  const handleUpdateSettings = (settings: EngineSettings) => {
-    if (!activeProject) return;
-    reRunPipeline(activeProject, { settings }, undefined, true);
+  const handleLoadSampleDataset = () => {
+    const nextProj: ProjectRecord = {
+      ...activeProject,
+      annotations: { ...activeProject.annotations, ...SAMPLE_ANNOTATIONS },
+    };
+    void runPipelineForProject(nextProj, SAMPLE_FARSI_ROWS, true);
+    setActiveTab('dashboard');
   };
 
-  const handleUpdateCustomAspects = (customAspects: CustomAspectDef[]) => {
-    if (!activeProject) return;
-    reRunPipeline(activeProject, { customAspects }, undefined, true);
-  };
-
-  const handleUpdateCustomLexicon = (customLexicon: CustomLexiconEntry[]) => {
-    if (!activeProject) return;
-    reRunPipeline(activeProject, { customLexicon }, undefined, true);
-  };
-
-  const handleSaveAnnotation = (docId: string, annotation: HumanAnnotation) => {
-    if (!activeProject) return;
-    const updatedAnnotations = {
+  const handleSaveAnnotation = (docId: string, sentiment: SentimentLabel) => {
+    const nextAnns = {
       ...activeProject.annotations,
-      [docId]: annotation,
+      [docId]: {
+        ...(activeProject.annotations[docId] || { docId }),
+        sentiment,
+        updatedAt: new Date().toISOString(),
+      },
     };
-    const updatedProj: ProjectData = {
-      ...activeProject,
-      annotations: updatedAnnotations,
-    };
-    if (activeProject.settings.sentimentModel === 'custom_adapted') {
-      reRunPipeline(updatedProj, {}, undefined, true);
-    } else {
-      persistUpdatedProject(updatedProj);
-    }
+    commitProjectUpdate({ ...activeProject, annotations: nextAnns });
   };
 
-  const handleRenameTopic = (topicId: string, newName: string) => {
-    if (!activeProject) return;
-    const res = renameTopicInProject(activeProject.documents, activeProject.topics, topicId, newName);
-    persistUpdatedProject({
-      ...activeProject,
-      documents: res.updatedDocs,
-      topics: res.topics,
-    });
+  const handleUpdateAspects = (nextAspects: CustomAspectDef[]) => {
+    const nextProj = { ...activeProject, customAspects: nextAspects };
+    commitProjectUpdate(nextProj);
+    void runPipelineForProject(nextProj, undefined, true);
   };
 
-  const handleMergeTopics = (sourceId: string, targetId: string) => {
-    if (!activeProject) return;
-    const res = mergeTopicsInProject(activeProject.documents, activeProject.topics, sourceId, targetId);
-    persistUpdatedProject({
-      ...activeProject,
-      documents: res.updatedDocs,
-      topics: res.topics,
-    });
+  const handleUpdateLexicon = (nextLex: CustomLexiconEntry[]) => {
+    const nextProj = { ...activeProject, customLexicon: nextLex };
+    commitProjectUpdate(nextProj);
   };
 
-  const handleSplitTopic = (topicId: string) => {
-    if (!activeProject) return;
-    const res = splitTopicInProject(activeProject.documents, activeProject.topics, topicId);
-    persistUpdatedProject({
-      ...activeProject,
-      documents: res.updatedDocs,
-      topics: res.topics,
-    });
-  };
-
-  const currentNavMeta = NAV_ITEMS.find((n) => n.id === activeTab) || NAV_ITEMS[0];
-
-  if (isLoading || !activeProject) {
-    return (
-      <div className="min-h-screen bg-[#F4F6FA] flex items-center justify-center p-6">
-        <div className="bg-white border border-slate-200 rounded-xl p-8 w-full max-w-md space-y-3 shadow-sm">
-          <div className="h-5 bg-slate-200 rounded w-1/2 animate-pulse" />
-          <div className="h-4 bg-slate-100 rounded w-full animate-pulse" />
-          <div className="h-4 bg-slate-100 rounded w-3/4 animate-pulse" />
-        </div>
-      </div>
-    );
-  }
+  const activeModelTitle =
+    activeProject.settings.engineTier === 'light'
+      ? 'موتور سبک فارسی (قواعد + NMF)'
+      : activeProject.settings.smartModelId === 'parsbert_mlm'
+        ? 'ParsBERT Base ONNX'
+        : 'Persian Sentiment BERT';
 
   return (
-    <div className="min-h-screen bg-[#F4F6FA] text-slate-900 flex flex-col lg:flex-row">
-      {/* Executive Midnight-Slate RTL Sidebar */}
-      <aside className="w-full lg:w-[268px] shrink-0 bg-[#0B1220] text-slate-200 flex flex-col no-print">
-        <div className="px-5 py-5 border-b border-slate-800/80 flex items-center gap-3">
-          <FarsiInsightEmblem />
-          <div className="min-w-0">
-            <div className="text-base font-bold tracking-tight text-white whitespace-nowrap">
-              Farsi Insight
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col lg:flex-row">
+      {/* Sidebar */}
+      <aside className="lg:w-72 bg-white border-b lg:border-b-0 lg:border-l border-slate-200 flex flex-col shrink-0 no-print">
+        <div className="p-5 border-b border-slate-200 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-base font-bold text-slate-900 tracking-tight">Farsi Insight</div>
+              <div className="text-[11px] text-slate-500">سامانه تحلیل هوشمند متون فارسی</div>
             </div>
-            <div className="text-[11px] text-slate-400 truncate">
-              تحلیل هوشمند متون فارسی
-            </div>
-          </div>
-        </div>
-
-        <div className="p-4 border-b border-slate-800/80 space-y-3">
-          <div>
-            <label htmlFor="sidebar-project" className="block text-[11px] font-medium text-slate-400 mb-1.5">
-              پروژه فعال
-            </label>
-            <select
-              id="sidebar-project"
-              value={activeProject.id}
-              onChange={(e) => setActiveProjectId(e.target.value)}
-              className="w-full text-xs border border-slate-700 rounded-lg px-2.5 py-2 bg-slate-900 text-slate-100 truncate focus:outline-none focus:ring-2 focus:ring-blue-500"
+            <button
+              type="button"
+              onClick={handleCreateProject}
+              title="ایجاد پروژه جدید"
+              className="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700"
             >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+              <FolderPlus className="w-4 h-4" />
+            </button>
           </div>
 
-          <div>
-            <div className="text-[11px] font-medium text-slate-400 mb-1.5">موتور پردازش فعال</div>
-            <div className="grid grid-cols-2 gap-1 p-1 bg-slate-900 rounded-lg border border-slate-800">
-              <button
-                type="button"
-                disabled={isProcessing}
-                onClick={() => handleSwitchEngineTier('light')}
-                className={`py-1.5 px-2 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
-                  activeProject.settings.engineTier !== 'smart'
-                    ? 'bg-blue-600 text-white'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                موتور سبک
-              </button>
-              <button
-                type="button"
-                disabled={isProcessing}
-                onClick={() => handleSwitchEngineTier('smart')}
-                className={`py-1.5 px-2 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
-                  activeProject.settings.engineTier === 'smart'
-                    ? 'bg-blue-600 text-white'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                هوشمند ParsBERT
-              </button>
-            </div>
-          </div>
+          <select
+            value={activeProject.id}
+            onChange={(e) => setActiveProjectId(e.target.value)}
+            className="w-full p-2 text-xs bg-slate-50 border border-slate-200 rounded-lg font-medium text-slate-800"
+          >
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
         </div>
 
-        <nav className="p-3 flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible flex-1" aria-label="منوی اصلی">
+        {/* Navigation */}
+        <nav className="p-3 space-y-1 flex-1 overflow-y-auto">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
-            const isActive = activeTab === item.id;
+            const active = activeTab === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  isActive
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-blue-50 text-blue-900 font-semibold'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                 }`}
               >
-                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-blue-700' : 'text-slate-400'}`} />
                 <span>{item.label}</span>
               </button>
             );
           })}
         </nav>
 
-        <div className="hidden lg:block p-4 border-t border-slate-800/80 text-[11px] text-slate-400 space-y-1">
-          <div className="truncate text-slate-300">
-            {activeProject.metrics?.engineUsed || 'موتور سبک فارسی'}
+        {/* Engine Mode Switcher */}
+        <div className="p-4 border-t border-slate-200 space-y-2.5 bg-slate-50/60">
+          <div className="flex items-center justify-between text-[11px] text-slate-500">
+            <span className="flex items-center gap-1 font-medium text-slate-700">
+              <Cpu className="w-3.5 h-3.5 text-blue-700" />
+              <span>موتور تحلیل فعال</span>
+            </span>
+            {modelsStatus?.offlineReady && (
+              <span className="flex items-center gap-1 text-emerald-700 font-medium">
+                <CheckCircle2 className="w-3 h-3" />
+                <span>آفلاین آماده</span>
+              </span>
+            )}
           </div>
-          <div className="tabular-nums font-mono-num">
-            {toPersianDigits(activeProject.documents.length)} متن · {toPersianDigits(activeProject.topics.length)} موضوع
+
+          <div className="grid grid-cols-2 gap-1 bg-slate-200/70 p-1 rounded-lg">
+            <button
+              type="button"
+              disabled={isAnalyzing}
+              onClick={() => void handleEngineSwitch('light')}
+              className={`py-1.5 rounded-md text-[11px] font-medium transition-colors ${
+                activeProject.settings.engineTier === 'light'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              سبک فوری
+            </button>
+            <button
+              type="button"
+              disabled={isAnalyzing}
+              onClick={() => void handleEngineSwitch('smart')}
+              className={`py-1.5 rounded-md text-[11px] font-medium flex items-center justify-center gap-1 transition-colors ${
+                activeProject.settings.engineTier === 'smart'
+                  ? 'bg-blue-800 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>هوشمند BERT</span>
+            </button>
           </div>
+
+          {activeProject.settings.engineTier === 'smart' && (
+            <div className="grid grid-cols-2 gap-1 bg-slate-200/70 p-1 rounded-lg">
+              <button
+                type="button"
+                disabled={isAnalyzing}
+                onClick={() => void handleEngineSwitch('smart', 'cinesense_persian_bert')}
+                className={`py-1 rounded text-[11px] truncate px-1 ${
+                  activeProject.settings.smartModelId === 'cinesense_persian_bert'
+                    ? 'bg-white text-blue-900 font-semibold shadow-sm'
+                    : 'text-slate-600'
+                }`}
+              >
+                Persian BERT
+              </button>
+              <button
+                type="button"
+                disabled={isAnalyzing}
+                onClick={() => void handleEngineSwitch('smart', 'parsbert_mlm')}
+                className={`py-1 rounded text-[11px] truncate px-1 ${
+                  activeProject.settings.smartModelId === 'parsbert_mlm'
+                    ? 'bg-white text-blue-900 font-semibold shadow-sm'
+                    : 'text-slate-600'
+                }`}
+              >
+                ParsBERT Base
+              </button>
+            </div>
+          )}
         </div>
       </aside>
 
-      {/* Main Analytical Workspace */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        {/* Clean Top Header Bar */}
-        <header className="bg-white/95 backdrop-blur border-b border-slate-200 px-6 py-3.5 flex items-center justify-between gap-6 sticky top-0 z-20 no-print">
-          <div className="min-w-0 flex items-center gap-2.5 text-sm">
-            <span className="font-bold text-slate-900 whitespace-nowrap">{currentNavMeta.label}</span>
-            <span className="text-slate-300" aria-hidden="true">/</span>
-            <span className="text-slate-600 truncate max-w-md">{activeProject.name}</span>
+      {/* Main Content */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between gap-6 no-print">
+          <div className="min-w-0">
+            <h1 className="text-base font-semibold text-slate-900 truncate">
+              {NAV_ITEMS.find((n) => n.id === activeTab)?.label}
+            </h1>
+            <div className="text-xs text-slate-500 mt-0.5 truncate">
+              {activeProject.name} · {activeModelTitle}
+            </div>
           </div>
 
-          <div className="flex items-center gap-4 shrink-0">
-            <span className="hidden md:inline text-xs text-slate-500 tabular-nums whitespace-nowrap">
-              {activeProject.settings.engineTier === 'smart'
-                ? activeProject.settings.smartModelId === 'parsbert_mlm'
-                  ? 'ParsBERT ONNX + MiniLM'
-                  : 'Persian BERT + MiniLM'
-                : `موتور سبک · ${activeProject.settings.processingMode === 'accurate' ? 'دقیق' : 'سریع'}`}
-            </span>
-            <button
-              type="button"
-              onClick={() => reRunPipeline(activeProject, {}, undefined, true)}
-              disabled={isProcessing || activeProject.documents.length === 0}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isProcessing ? 'animate-spin' : ''}`} />
-              {isProcessing ? 'در حال پردازش...' : 'بازتحلیل کامل پروژه'}
-            </button>
-          </div>
+          <button
+            type="button"
+            disabled={isAnalyzing || activeProject.documents.length === 0}
+            onClick={() => void runPipelineForProject(activeProject, undefined, true)}
+            className="px-4 py-2 bg-blue-800 hover:bg-blue-900 disabled:opacity-50 text-white text-xs font-medium rounded-lg flex items-center gap-2 whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isAnalyzing ? 'animate-spin' : ''}`} />
+            <span>{isAnalyzing ? 'در حال تحلیل...' : 'بازتحلیل پروژه'}</span>
+          </button>
         </header>
 
-        <main className="flex-1 p-6 lg:p-7 max-w-[1400px] w-full mx-auto space-y-4">
-          {isProcessing && (
-            <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 text-xs text-blue-900 flex items-center justify-between gap-3">
-              <span>
-                {activeProject.settings.engineTier === 'smart'
-                  ? 'موتور هوشمند ترنسفورمر (ParsBERT / Persian BERT و تحلیلگر معنایی هیجان) در حال پردازش متون روی CPU است. در نخستین اجرا ممکن است دانلود مدل چند ثانیه زمان ببرد...'
-                  : 'در حال پیش‌پردازش و تحلیل متون فارسی...'}
-              </span>
+        <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-5">
+          {progress && (
+            <div className="bg-white border border-blue-200 rounded-xl p-4 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-blue-950">{progress.stage}</span>
+                <span className="font-mono-num text-blue-800">{progress.percent}٪</span>
+              </div>
+              <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-blue-700 transition-all duration-300"
+                  style={{ width: `${progress.percent}%` }}
+                />
+              </div>
             </div>
           )}
 
-          {engineError && (
-            <div className="bg-rose-50 border border-rose-200 rounded-xl px-4 py-3 text-xs text-rose-900 flex flex-wrap items-center justify-between gap-3">
-              <span>خطا در موتور هوشمند: {engineError}</span>
+          {errorBanner && (
+            <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-center justify-between gap-4">
+              <span>خطا در پردازش: {errorBanner}</span>
               <button
                 type="button"
-                onClick={() => handleSwitchEngineTier('light')}
-                className="px-3 py-1 bg-white border border-rose-300 rounded-md text-rose-800 font-medium hover:bg-rose-100"
+                onClick={() => setErrorBanner(null)}
+                className="text-rose-700 hover:underline shrink-0"
               >
-                بازگشت به موتور سبک
+                بستن
               </button>
             </div>
           )}
 
-          <motion.div
-            key={activeTab}
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-          >
-            {activeTab === 'dashboard' && (
-              <DashboardPage project={activeProject} onNavigate={(t) => setActiveTab(t as NavTabId)} />
-            )}
-            {activeTab === 'import' && (
-              <ImportDataPage
-                project={activeProject}
-                allProjects={projects}
-                onSwitchProject={setActiveProjectId}
-                onCreateProject={handleCreateProject}
-                onDeleteProject={handleDeleteProject}
-                onIngestRows={handleIngestRows}
-                onUpdateSettings={handleUpdateSettings}
-              />
-            )}
-            {activeTab === 'sentiment' && (
-              <SentimentPage
-                project={activeProject}
-                onUpdateSettings={handleUpdateSettings}
-                onUpdateCustomLexicon={handleUpdateCustomLexicon}
-              />
-            )}
-            {activeTab === 'emotions' && <EmotionPage project={activeProject} />}
-            {activeTab === 'aspects' && (
-              <AspectPage
-                project={activeProject}
-                onUpdateCustomAspects={handleUpdateCustomAspects}
-              />
-            )}
-            {activeTab === 'topics' && (
-              <TopicPage
-                project={activeProject}
-                onUpdateSettings={handleUpdateSettings}
-                onRenameTopic={handleRenameTopic}
-                onMergeTopics={handleMergeTopics}
-                onSplitTopic={handleSplitTopic}
-              />
-            )}
-            {activeTab === 'evaluation' && (
-              <EvaluationPage
-                project={activeProject}
-                onSaveAnnotation={handleSaveAnnotation}
-              />
-            )}
-            {activeTab === 'report' && <ReportPage project={activeProject} />}
-          </motion.div>
+          {activeTab === 'dashboard' && (
+            <DashboardPage
+              insights={insights}
+              topics={activeProject.topics}
+              documents={activeProject.documents}
+              metrics={activeProject.metrics}
+              evaluation={evaluation}
+              onNavigateTab={(t) => setActiveTab(t)}
+              onSelectKeywordFilter={(w) => setSentimentSearch(w)}
+            />
+          )}
+
+          {activeTab === 'sandbox' && (
+            <SandboxPage
+              customAspects={activeProject.customAspects}
+              customLexicon={activeProject.customLexicon}
+              defaultSmartModelId={activeProject.settings.smartModelId}
+            />
+          )}
+
+          {activeTab === 'import' && (
+            <ImportDataPage
+              onImportRows={handleImportRows}
+              onLoadSampleDataset={handleLoadSampleDataset}
+              modelsStatus={modelsStatus}
+              activeSmartModelId={activeProject.settings.smartModelId}
+              onWarmupModel={handleWarmupModel}
+              onClearModelCache={handleClearModelCache}
+              isWarmingModel={isWarmingModel}
+            />
+          )}
+
+          {activeTab === 'sentiment' && (
+            <SentimentPage documents={activeProject.documents} initialSearch={sentimentSearch} />
+          )}
+
+          {activeTab === 'emotion' && <EmotionPage documents={activeProject.documents} />}
+
+          {activeTab === 'aspect' && (
+            <AspectPage
+              documents={activeProject.documents}
+              customAspects={activeProject.customAspects}
+              onUpdateAspects={handleUpdateAspects}
+            />
+          )}
+
+          {activeTab === 'topic' && (
+            <TopicPage topics={activeProject.topics} documents={activeProject.documents} />
+          )}
+
+          {activeTab === 'evaluation' && (
+            <EvaluationPage
+              documents={activeProject.documents}
+              annotations={activeProject.annotations}
+              evaluation={evaluation}
+              settings={activeProject.settings}
+              customAspects={activeProject.customAspects}
+              customLexicon={activeProject.customLexicon}
+              onSaveAnnotation={handleSaveAnnotation}
+            />
+          )}
+
+          {activeTab === 'report' && (
+            <ReportPage
+              project={activeProject}
+              documents={activeProject.documents}
+              topics={activeProject.topics}
+              insights={insights}
+              evaluation={evaluation}
+              settings={activeProject.settings}
+            />
+          )}
+
+          {activeTab === 'settings' && (
+            <SettingsPage
+              settings={activeProject.settings}
+              customLexicon={activeProject.customLexicon}
+              onUpdateSettings={(next) => commitProjectUpdate({ ...activeProject, settings: next })}
+              onUpdateLexicon={handleUpdateLexicon}
+              onReanalyzeAll={() => void runPipelineForProject(activeProject, undefined, true)}
+            />
+          )}
         </main>
       </div>
     </div>
-  );
-}
-
-export default function App() {
-  return (
-    <WorkspaceErrorBoundary>
-      <WorkspaceApp />
-    </WorkspaceErrorBoundary>
   );
 }

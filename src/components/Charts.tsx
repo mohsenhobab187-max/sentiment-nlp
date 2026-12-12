@@ -1,290 +1,252 @@
-import React, { useState } from 'react';
-import { toPersianDigits } from '../engines/preprocessing';
+import React from 'react';
+import {
+  ConfidenceBucket,
+  DriverImpactItem,
+  EmotionType,
+  SentimentLabel,
+} from '../types/farsiInsight';
 
-interface TrendPoint {
-  date: string;
-  total: number;
-  positive: number;
-  negative: number;
-  neutral: number;
-  mixed: number;
-  netScore: number;
+export function SentimentDonutChart({
+  distribution,
+}: {
+  distribution: Record<SentimentLabel, number>;
+}) {
+  const entries: Array<{ label: SentimentLabel; count: number; color: string }> = [
+    { label: 'مثبت', count: distribution.مثبت, color: '#059669' },
+    { label: 'منفی', count: distribution.منفی, color: '#E11D48' },
+    { label: 'ترکیبی', count: distribution.ترکیبی, color: '#D97706' },
+    { label: 'خنثی', count: distribution.خنثی, color: '#64748B' },
+  ];
+  const total = entries.reduce((s, e) => s + e.count, 0) || 1;
+
+  const radius = 54;
+  const circumference = 2 * Math.PI * radius;
+  let offset = 0;
+
+  return (
+    <div className="flex flex-col sm:flex-row items-center gap-6">
+      <div className="relative w-36 h-36 shrink-0">
+        <svg viewBox="0 0 140 140" className="w-full h-full -rotate-90">
+          {entries.map((e) => {
+            const pct = e.count / total;
+            const dash = pct * circumference;
+            const seg = (
+              <circle
+                key={e.label}
+                cx="70"
+                cy="70"
+                r={radius}
+                fill="none"
+                stroke={e.color}
+                strokeWidth="16"
+                strokeDasharray={`${dash} ${circumference}`}
+                strokeDashoffset={-offset}
+              />
+            );
+            offset += dash;
+            return seg;
+          })}
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+          <span className="text-xl font-bold text-slate-900 font-mono-num">
+            {total === 1 && entries.every((e) => e.count === 0) ? 0 : total}
+          </span>
+          <span className="text-[11px] text-slate-500">متن معتبر</span>
+        </div>
+      </div>
+
+      <div className="flex-1 w-full space-y-2.5">
+        {entries.map((e) => {
+          const pct = Math.round((e.count / total) * 100);
+          return (
+            <div key={e.label} className="space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center gap-2 text-slate-700 font-medium">
+                  <span className="w-2.5 h-2.5 rounded-sm inline-block" style={{ backgroundColor: e.color }} />
+                  <span>{e.label}</span>
+                </div>
+                <span className="text-slate-600 font-mono-num">
+                  {e.count} ({pct}٪)
+                </span>
+              </div>
+              <div className="h-1.5 bg-slate-100 rounded-sm overflow-hidden">
+                <div className="h-full transition-all" style={{ width: `${pct}%`, backgroundColor: e.color }} />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
-export const SentimentCompositionBar: React.FC<{
-  positive: number;
-  mixed: number;
-  neutral: number;
-  negative: number;
-}> = ({ positive, mixed, neutral, negative }) => {
-  const total = positive + mixed + neutral + negative;
-  if (total === 0) return null;
-
-  const segments = [
-    { label: 'مثبت', count: positive, pct: (positive / total) * 100, color: 'bg-emerald-600', dot: 'text-emerald-700' },
-    { label: 'ترکیبی', count: mixed, pct: (mixed / total) * 100, color: 'bg-amber-500', dot: 'text-amber-700' },
-    { label: 'خنثی', count: neutral, pct: (neutral / total) * 100, color: 'bg-slate-400', dot: 'text-slate-700' },
-    { label: 'منفی', count: negative, pct: (negative / total) * 100, color: 'bg-rose-600', dot: 'text-rose-700' },
-  ];
+export function EmotionBarsChart({
+  distribution,
+}: {
+  distribution: Record<EmotionType, number>;
+}) {
+  const entries = (Object.entries(distribution) as Array<[EmotionType, number]>).sort(
+    (a, b) => b[1] - a[1]
+  );
+  const maxVal = Math.max(1, ...entries.map(([, v]) => v));
 
   return (
     <div className="space-y-2.5">
-      <div className="h-2.5 w-full bg-slate-100 rounded-full overflow-hidden flex gap-0.5">
-        {segments.map((seg) =>
-          seg.count > 0 ? (
-            <div
-              key={seg.label}
-              className={`h-full ${seg.color} transition-all duration-300`}
-              style={{ width: `${seg.pct}%` }}
-              title={`${seg.label}: ${toPersianDigits(seg.count)} (${toPersianDigits(seg.pct.toFixed(1))}٪)`}
-            />
-          ) : null
-        )}
-      </div>
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-slate-600">
-        {segments.map((seg) => (
-          <div key={seg.label} className="flex items-center gap-1.5">
-            <span className={`font-semibold ${seg.dot}`}>{seg.label}</span>
-            <span className="font-mono-num tabular-nums text-slate-500">
-              {toPersianDigits(seg.pct.toFixed(1))}٪ ({toPersianDigits(seg.count)})
-            </span>
+      {entries.map(([emotion, count]) => {
+        const pct = Math.round((count / maxVal) * 100);
+        return (
+          <div key={emotion} className="grid grid-cols-12 items-center gap-3 text-xs">
+            <span className="col-span-3 text-slate-700 font-medium truncate">{emotion}</span>
+            <div className="col-span-7 h-2.5 bg-slate-100 rounded-sm overflow-hidden">
+              <div
+                className="h-full bg-blue-700 transition-all"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+            <span className="col-span-2 text-left text-slate-600 font-mono-num">{count}</span>
           </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function DriverImpactChart({
+  drivers,
+  selectedDriver,
+  onSelectDriver,
+}: {
+  drivers: DriverImpactItem[];
+  selectedDriver: string | null;
+  onSelectDriver: (name: string) => void;
+}) {
+  if (drivers.length === 0) {
+    return <p className="text-xs text-slate-500 py-6 text-center">داده‌ای برای محاسبه پیشران‌های اثرگذار یافت نشد.</p>;
+  }
+
+  const maxAbs = Math.max(5, ...drivers.map((d) => Math.abs(d.impactScore)));
+
+  return (
+    <div className="space-y-2">
+      {drivers.slice(0, 8).map((d) => {
+        const isPos = d.impactScore >= 0;
+        const barPct = Math.min(100, Math.round((Math.abs(d.impactScore) / maxAbs) * 100));
+        const active = selectedDriver === d.name;
+
+        return (
+          <button
+            key={d.name}
+            type="button"
+            onClick={() => onSelectDriver(d.name)}
+            className={`w-full text-right p-2.5 rounded-lg border transition-colors ${
+              active
+                ? 'border-blue-600 bg-blue-50/40'
+                : 'border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            <div className="flex items-center justify-between text-xs mb-1.5">
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-slate-900">{d.name}</span>
+                <span className="text-slate-400">·</span>
+                <span className="text-slate-500 font-mono-num">{d.mentions} اشاره</span>
+                <span className="text-slate-400">·</span>
+                <span className="text-slate-500 font-mono-num">اطمینان {d.avgConfidence}٪</span>
+              </div>
+              <span
+                className={`font-semibold font-mono-num ${
+                  isPos ? 'text-emerald-700' : 'text-rose-700'
+                }`}
+              >
+                {d.impactScore > 0 ? `+${d.impactScore}` : d.impactScore}٪ اثر
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1 items-center">
+              <div className="h-2 bg-slate-100 rounded-r-sm flex justify-end overflow-hidden">
+                {!isPos && (
+                  <div className="h-full bg-rose-600" style={{ width: `${barPct}%` }} />
+                )}
+              </div>
+              <div className="h-2 bg-slate-100 rounded-l-sm flex justify-start overflow-hidden">
+                {isPos && (
+                  <div className="h-full bg-emerald-600" style={{ width: `${barPct}%` }} />
+                )}
+              </div>
+            </div>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function ConfidenceHistogramChart({ buckets }: { buckets: ConfidenceBucket[] }) {
+  const maxCount = Math.max(1, ...buckets.map((b) => b.count));
+
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-5 gap-2 items-end h-28 pt-2 border-b border-slate-200">
+        {buckets.map((b, idx) => {
+          const hPct = Math.round((b.count / maxCount) * 100);
+          const barColor =
+            idx >= 3 ? 'bg-emerald-600' : idx >= 2 ? 'bg-blue-700' : 'bg-amber-600';
+          return (
+            <div key={b.rangeLabel} className="flex flex-col items-center justify-end h-full gap-1">
+              <span className="text-[11px] font-mono-num text-slate-600">{b.count}</span>
+              <div className="w-full max-w-[36px] bg-slate-100 rounded-t-sm flex items-end h-20 overflow-hidden">
+                <div className={`w-full ${barColor} transition-all`} style={{ height: `${Math.max(4, hPct)}%` }} />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="grid grid-cols-5 gap-2 text-center text-[11px] font-mono-num text-slate-500">
+        {buckets.map((b) => (
+          <span key={b.rangeLabel}>{b.rangeLabel}</span>
         ))}
       </div>
     </div>
   );
-};
-
-export const TemporalSentimentChart: React.FC<{ data: TrendPoint[] }> = ({ data }) => {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-
-  if (data.length === 0) {
-    return (
-      <div className="h-60 flex items-center justify-center text-sm text-slate-500 border border-dashed border-slate-200 rounded-lg bg-slate-50/50">
-        داده‌های دارای تاریخ معتبر برای رسم نمودار زمانی یافت نشد.
-      </div>
-    );
-  }
-
-  const width = 680;
-  const height = 230;
-  const padX = 44;
-  const padY = 24;
-  const innerW = width - padX * 2;
-  const innerH = height - padY * 2;
-
-  const points = data.map((d, i) => {
-    const x = data.length === 1 ? padX + innerW / 2 : padX + (i / (data.length - 1)) * innerW;
-    const safeScore = Number.isFinite(d.netScore) ? Math.max(-100, Math.min(100, d.netScore)) : 0;
-    const y = padY + ((100 - safeScore) / 200) * innerH;
-    return { x, y, ...d };
-  });
-
-  const zeroY = padY + innerH / 2;
-  const linePath = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
-  const areaPath =
-    points.length > 1
-      ? `${linePath} L ${points[points.length - 1].x} ${height - padY} L ${points[0].x} ${height - padY} Z`
-      : '';
-
-  return (
-    <div className="relative">
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="w-full h-60 overflow-visible"
-        role="img"
-        aria-label="نمودار روند تغییرات احساسات"
-      >
-        <defs>
-          <linearGradient id="fiTrendFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#1D4ED8" stopOpacity="0.16" />
-            <stop offset="100%" stopColor="#1D4ED8" stopOpacity="0.0" />
-          </linearGradient>
-        </defs>
-
-        {[-100, -50, 0, 50, 100].map((val) => {
-          const y = padY + ((100 - val) / 200) * innerH;
-          return (
-            <g key={val}>
-              <line
-                x1={padX}
-                y1={y}
-                x2={width - padX}
-                y2={y}
-                stroke={val === 0 ? '#94A3B8' : '#E2E8F0'}
-                strokeDasharray={val === 0 ? '4 4' : undefined}
-                strokeWidth="1"
-              />
-              <text x={padX - 8} y={y + 4} textAnchor="end" className="fill-slate-400 text-[10px] font-mono-num">
-                {val > 0 ? `+${val}` : val}
-              </text>
-            </g>
-          );
-        })}
-
-        <line x1={padX} y1={zeroY} x2={width - padX} y2={zeroY} stroke="#CBD5E1" strokeWidth="1" />
-
-        {points.length > 1 && <path d={areaPath} fill="url(#fiTrendFill)" />}
-        {points.length > 1 && (
-          <path
-            d={linePath}
-            fill="none"
-            stroke="#1D4ED8"
-            strokeWidth="2.25"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        )}
-
-        {hoverIdx !== null && points[hoverIdx] && (
-          <line
-            x1={points[hoverIdx].x}
-            y1={padY}
-            x2={points[hoverIdx].x}
-            y2={height - padY}
-            stroke="#94A3B8"
-            strokeDasharray="3 3"
-            strokeWidth="1"
-          />
-        )}
-
-        {points.map((p, idx) => {
-          const isHovered = hoverIdx === idx;
-          const color = p.netScore > 10 ? '#059669' : p.netScore < -10 ? '#DC2626' : '#475569';
-          return (
-            <g
-              key={p.date}
-              onMouseEnter={() => setHoverIdx(idx)}
-              onMouseLeave={() => setHoverIdx(null)}
-              className="cursor-pointer"
-            >
-              <circle cx={p.x} cy={p.y} r={12} fill="transparent" />
-              <circle
-                cx={p.x}
-                cy={p.y}
-                r={isHovered ? 6 : 4}
-                fill={color}
-                stroke="#FFFFFF"
-                strokeWidth="2"
-              />
-              {(data.length <= 8 || idx % Math.ceil(data.length / 7) === 0 || idx === data.length - 1) && (
-                <text x={p.x} y={height - 4} textAnchor="middle" className="fill-slate-400 text-[10px] font-mono-num">
-                  {p.date}
-                </text>
-              )}
-            </g>
-          );
-        })}
-      </svg>
-
-      {hoverIdx !== null && points[hoverIdx] && (
-        <div className="mt-2 px-3.5 py-2 bg-slate-900 text-white rounded-lg text-xs flex flex-wrap items-center justify-between gap-4 shadow-sm">
-          <span className="font-medium tabular-nums">تاریخ: {points[hoverIdx].date}</span>
-          <span className="tabular-nums">شاخص خالص: {toPersianDigits(points[hoverIdx].netScore)}٪</span>
-          <span className="tabular-nums text-slate-300">
-            مثبت {toPersianDigits(points[hoverIdx].positive)} · منفی {toPersianDigits(points[hoverIdx].negative)} · ترکیبی {toPersianDigits(points[hoverIdx].mixed)}
-          </span>
-        </div>
-      )}
-    </div>
-  );
-};
-
-export const DivergingAspectChart: React.FC<{
-  items: Array<{ aspect: string; positiveCount: number; negativeCount: number }>;
-}> = ({ items }) => {
-  if (items.length === 0) {
-    return <p className="text-sm text-slate-500 py-6 text-center">داده‌ای برای مقایسه جنبه‌ها یافت نشد.</p>;
-  }
-  const maxSide = Math.max(...items.flatMap((i) => [i.positiveCount, i.negativeCount]), 1);
-
-  return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between text-[11px] text-slate-500 pb-1 border-b border-slate-100">
-        <span>جنبه</span>
-        <div className="flex items-center gap-6">
-          <span className="text-emerald-700 font-medium">تعریف مثبت</span>
-          <span className="text-rose-700 font-medium">انتقاد منفی</span>
-        </div>
-      </div>
-      {items.map((item) => {
-        const posW = (item.positiveCount / maxSide) * 100;
-        const negW = (item.negativeCount / maxSide) * 100;
-        return (
-          <div key={item.aspect} className="grid grid-cols-12 items-center gap-3 text-xs">
-            <div className="col-span-4 font-medium text-slate-800 truncate">{item.aspect}</div>
-            <div className="col-span-8 grid grid-cols-2 items-center gap-1">
-              {/* Positive bar extending toward center-left */}
-              <div className="flex items-center justify-end gap-2">
-                <span className="font-mono-num tabular-nums text-[11px] text-emerald-700">
-                  {toPersianDigits(item.positiveCount)}
-                </span>
-                <div className="w-full h-2 bg-slate-100 rounded-r-full overflow-hidden flex justify-end">
-                  <div
-                    className="h-full bg-emerald-600 rounded-r-full transition-all duration-300"
-                    style={{ width: `${posW}%` }}
-                  />
-                </div>
-              </div>
-              {/* Negative bar extending toward right */}
-              <div className="flex items-center gap-2">
-                <div className="w-full h-2 bg-slate-100 rounded-l-full overflow-hidden flex justify-start">
-                  <div
-                    className="h-full bg-rose-600 rounded-l-full transition-all duration-300"
-                    style={{ width: `${negW}%` }}
-                  />
-                </div>
-                <span className="font-mono-num tabular-nums text-[11px] text-rose-700">
-                  {toPersianDigits(item.negativeCount)}
-                </span>
-              </div>
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-};
-
-interface BarItem {
-  label: string;
-  value: number;
-  secondaryValue?: number;
-  colorClass?: string;
-  hint?: string;
 }
 
-export const HorizontalDistributionList: React.FC<{
-  items: BarItem[];
-  emptyText?: string;
-}> = ({ items, emptyText = 'داده‌ای برای نمایش وجود ندارد.' }) => {
-  if (items.length === 0) {
-    return <p className="text-sm text-slate-500 py-6 text-center">{emptyText}</p>;
+export function TrendLineChart({
+  trends,
+}: {
+  trends: Array<{
+    date: string;
+    total: number;
+    positive: number;
+    negative: number;
+    netScore: number;
+  }>;
+}) {
+  if (trends.length === 0) {
+    return <p className="text-xs text-slate-500 py-8 text-center">روند زمانی ثبت نشده است.</p>;
   }
-  const maxVal = Math.max(...items.map((i) => i.value), 1);
 
   return (
-    <div className="space-y-3">
-      {items.map((item) => {
-        const pct = Math.round((item.value / maxVal) * 100);
+    <div className="space-y-2.5 max-h-64 overflow-y-auto pl-1">
+      {trends.map((t) => {
+        const posPct = t.total > 0 ? Math.round((t.positive / t.total) * 100) : 0;
+        const negPct = t.total > 0 ? Math.round((t.negative / t.total) * 100) : 0;
         return (
-          <div key={item.label} className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-slate-800 truncate max-w-[65%]">{item.label}</span>
-              <span className="text-slate-600 tabular-nums font-mono-num">
-                {toPersianDigits(item.value)}
-                {item.hint ? ` · ${item.hint}` : ''}
-              </span>
+          <div key={t.date} className="text-xs space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-700 font-mono-num font-medium">{t.date}</span>
+              <div className="flex items-center gap-2 text-slate-500 font-mono-num">
+                <span>{t.total} نظر</span>
+                <span aria-hidden="true">·</span>
+                <span className={t.netScore >= 0 ? 'text-emerald-700 font-semibold' : 'text-rose-700 font-semibold'}>
+                  NSI {t.netScore > 0 ? `+${t.netScore}` : t.netScore}
+                </span>
+              </div>
             </div>
-            <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-              <div
-                className={`h-full rounded-full transition-all duration-300 ${item.colorClass || 'bg-blue-700'}`}
-                style={{ width: `${Math.max(3, pct)}%` }}
-              />
+            <div className="h-2 bg-slate-100 rounded-sm overflow-hidden flex">
+              <div className="bg-emerald-600 h-full" style={{ width: `${posPct}%` }} />
+              <div className="bg-rose-600 h-full" style={{ width: `${negPct}%` }} />
             </div>
           </div>
         );
       })}
     </div>
   );
-};
+}

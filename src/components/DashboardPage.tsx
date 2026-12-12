@@ -1,521 +1,336 @@
-import React, { useMemo, useState } from 'react';
-import { computeIntegratedInsights, filterDocuments, IntegratedFilter } from '../engines/integrated';
-import { toPersianDigits } from '../engines/preprocessing';
-import { ProjectData, SentimentLabel } from '../types/farsiInsight';
+import { useState } from 'react';
 import {
-  DivergingAspectChart,
-  HorizontalDistributionList,
-  SentimentCompositionBar,
-  TemporalSentimentChart,
+  AlertTriangle,
+  ArrowUpLeft,
+  CheckCircle2,
+  MessageSquareQuote,
+  ShieldAlert,
+} from 'lucide-react';
+import {
+  AnalyzedDocument,
+  EvaluationReport,
+  IntegratedInsights,
+  ProcessingMetrics,
+  TopicInfo,
+} from '../types/farsiInsight';
+import {
+  ConfidenceHistogramChart,
+  DriverImpactChart,
+  EmotionBarsChart,
+  SentimentDonutChart,
+  TrendLineChart,
 } from './Charts';
 
 interface DashboardPageProps {
-  project: ProjectData;
-  onNavigate: (tab: string) => void;
+  insights: IntegratedInsights;
+  topics: TopicInfo[];
+  documents: AnalyzedDocument[];
+  metrics: ProcessingMetrics | null;
+  evaluation: EvaluationReport;
+  onNavigateTab: (tab: 'sentiment' | 'emotion' | 'aspect' | 'topic' | 'evaluation') => void;
+  onSelectKeywordFilter?: (word: string) => void;
 }
 
-export const DashboardPage: React.FC<DashboardPageProps> = ({ project, onNavigate }) => {
-  const [filter, setFilter] = useState<IntegratedFilter>({
-    source: 'همه',
-    topicId: 'همه',
-    sentiment: 'همه',
-  });
-
-  const uniqueSources = useMemo(() => {
-    const s = new Set(project.documents.filter((d) => !d.isInvalid).map((d) => d.source));
-    return ['همه', ...Array.from(s)];
-  }, [project.documents]);
-
-  const filteredDocs = useMemo(
-    () => filterDocuments(project.documents, filter).filter((d) => !d.isDuplicate),
-    [project.documents, filter]
+export function DashboardPage({
+  insights,
+  topics,
+  metrics,
+  evaluation,
+  onNavigateTab,
+  onSelectKeywordFilter,
+}: DashboardPageProps) {
+  const [selectedDriver, setSelectedDriver] = useState<string | null>(
+    insights.driverImpacts[0]?.name ?? null
   );
 
-  const insights = useMemo(
-    () => computeIntegratedInsights(filteredDocs, project.topics),
-    [filteredDocs, project.topics]
-  );
+  const activeDriver =
+    insights.driverImpacts.find((d) => d.name === selectedDriver) ||
+    insights.driverImpacts[0] ||
+    null;
 
-  const stats = useMemo(() => {
-    const total = filteredDocs.length;
-    const counts: Record<SentimentLabel, number> = {
-      مثبت: 0,
-      منفی: 0,
-      خنثی: 0,
-      ترکیبی: 0,
-    };
-    const emotionCounts = new Map<string, number>();
-
-    for (const d of filteredDocs) {
-      counts[d.sentiment.label]++;
-      for (const e of d.emotions) {
-        emotionCounts.set(e.emotion, (emotionCounts.get(e.emotion) ?? 0) + 1);
-      }
-    }
-
-    const pct = (n: number) => (total > 0 ? Number(((n / total) * 100).toFixed(1)) : 0);
-
-    const emotionsRanked = Array.from(emotionCounts.entries())
-      .map(([label, value]) => ({ label, value }))
-      .sort((a, b) => b.value - a.value);
-
-    return {
-      total,
-      counts,
-      pctPos: pct(counts.مثبت),
-      pctNeg: pct(counts.منفی),
-      pctNeu: pct(counts.خنثی),
-      pctMix: pct(counts.ترکیبی),
-      emotionsRanked,
-    };
-  }, [filteredDocs]);
-
-  const [activeQuestionIdx, setActiveQuestionIdx] = useState(0);
-
-  const relationalQuestions = [
-    { id: 'q1', title: 'پرتکرارترین دلایل نارضایتی' },
-    { id: 'q2', title: 'موضوعات مولد خشم' },
-    { id: 'q3', title: 'موضوعات مرتبط با شادی' },
-    { id: 'q4', title: 'موضوعات مشترک نظرات منفی' },
-    { id: 'q5', title: 'پراانتقادترین جنبه‌ها' },
-    { id: 'q6', title: 'تغییرات احساسات در زمان' },
-    { id: 'q7', title: 'موضوعات دارای تناقض' },
-  ];
-
-  if (project.documents.length === 0) {
+  if (insights.totalDocs === 0) {
     return (
-      <div className="bg-white border border-slate-200/90 rounded-xl p-12 text-center space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-        <h2 className="text-lg font-bold text-slate-900">هنوز متنی در این پروژه وارد نشده است</h2>
-        <p className="text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
-          برای شروع تحلیل احساسات، تشخیص هیجانات، تحلیل جنبه‌ای و کشف موضوعات، یک فایل اکسل یا CSV بارگذاری کنید یا متن‌های فارسی خود را مستقیماً وارد نمایید.
+      <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-3">
+        <h2 className="text-base font-semibold text-slate-900">هنوز داده‌ای تحلیل نشده است</h2>
+        <p className="text-sm text-slate-500 max-w-md mx-auto">
+          از بخش «ورود داده» فایل CSV، متون دلخواه یا مجموعه نمونه فارسی را وارد کنید تا داشبورد هوشمند ساخته شود.
         </p>
-        <button
-          type="button"
-          onClick={() => onNavigate('import')}
-          className="px-5 py-2.5 text-sm font-medium bg-blue-700 text-white rounded-lg hover:bg-blue-800 transition-colors"
-        >
-          ورود داده‌های فارسی
-        </button>
       </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      {/* Global Filter Bar */}
-      <div className="bg-white border border-slate-200/90 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="flex items-center gap-2">
-            <label htmlFor="dash-source" className="text-xs font-medium text-slate-600 whitespace-nowrap">
-              منبع داده:
-            </label>
-            <select
-              id="dash-source"
-              value={filter.source || 'همه'}
-              onChange={(e) => setFilter((f) => ({ ...f, source: e.target.value }))}
-              className="text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
-            >
-              {uniqueSources.map((s) => (
-                <option key={s} value={s}>{s}</option>
-              ))}
-            </select>
+      {/* KPI Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white border border-slate-200 rounded-xl p-5">
+          <div className="text-xs text-slate-500 mb-1">شاخص خالص احساسات (NSI)</div>
+          <div
+            className={`text-2xl font-bold font-mono-num ${
+              insights.netSentimentScore >= 0 ? 'text-emerald-700' : 'text-rose-700'
+            }`}
+          >
+            {insights.netSentimentScore > 0 ? `+${insights.netSentimentScore}` : insights.netSentimentScore}
           </div>
-
-          <div className="flex items-center gap-2">
-            <label htmlFor="dash-topic" className="text-xs font-medium text-slate-600 whitespace-nowrap">
-              موضوع:
-            </label>
-            <select
-              id="dash-topic"
-              value={filter.topicId || 'همه'}
-              onChange={(e) => setFilter((f) => ({ ...f, topicId: e.target.value }))}
-              className="text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
-            >
-              <option value="همه">همه موضوعات</option>
-              {project.topics.map((t) => (
-                <option key={t.id} value={t.id}>{t.name}</option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <label htmlFor="dash-sentiment" className="text-xs font-medium text-slate-600 whitespace-nowrap">
-              قطبیت:
-            </label>
-            <select
-              id="dash-sentiment"
-              value={filter.sentiment || 'همه'}
-              onChange={(e) => setFilter((f) => ({ ...f, sentiment: e.target.value as SentimentLabel | 'همه' }))}
-              className="text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
-            >
-              <option value="همه">همه</option>
-              <option value="مثبت">مثبت</option>
-              <option value="منفی">منفی</option>
-              <option value="خنثی">خنثی</option>
-              <option value="ترکیبی">ترکیبی</option>
-            </select>
+          <div className="text-xs text-slate-500 mt-1.5 font-mono-num">
+            {insights.validDocs} متن معتبر · {insights.duplicateDocs} تکراری
           </div>
         </div>
 
-        <div className="text-xs text-slate-500 tabular-nums">
-          نمایش {toPersianDigits(stats.total)} متن یکتا از {toPersianDigits(project.documents.length)} رکورد
-          {project.metrics && (
-            <>
-              <span className="mx-1.5" aria-hidden="true">·</span>
-              <span>زمان {toPersianDigits(project.metrics.durationMs)} میلی‌ثانیه</span>
-              <span className="mx-1.5" aria-hidden="true">·</span>
-              <span>حافظه ~{toPersianDigits(project.metrics.estimatedRamMb)} مگابایت</span>
-            </>
-          )}
+        <div className="bg-white border border-slate-200 rounded-xl p-5">
+          <div className="text-xs text-slate-500 mb-1">دقت روی برچسب‌های طلایی</div>
+          <div className="text-2xl font-bold text-blue-900 font-mono-num">
+            {evaluation.labeledCount > 0 ? `${evaluation.accuracy}٪` : 'ثبت‌نشده'}
+          </div>
+          <div className="text-xs text-slate-500 mt-1.5 font-mono-num">
+            {evaluation.labeledCount > 0
+              ? `Macro F1: ${evaluation.macroF1}٪ (${evaluation.labeledCount} نمونه)`
+              : 'برای سنجش دقت برچسب ثبت کنید'}
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-5">
+          <div className="text-xs text-slate-500 mb-1">میانگین ضریب اطمینان مدل</div>
+          <div className="text-2xl font-bold text-slate-900 font-mono-num">
+            {insights.confidenceStats.avgConfidence}٪
+          </div>
+          <div className="text-xs text-slate-500 mt-1.5 font-mono-num">
+            {insights.confidenceStats.highCount} اطمینان بالا · {insights.confidenceStats.lowCount} نیازمند بازبینی
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-5">
+          <div className="text-xs text-slate-500 mb-1">کارایی موتور محلی (CPU)</div>
+          <div className="text-2xl font-bold text-slate-900 font-mono-num">
+            {metrics ? `${(metrics.durationMs / 1000).toFixed(2)} ثانیه` : '—'}
+          </div>
+          <div className="text-xs text-slate-500 mt-1.5 font-mono-num truncate">
+            {metrics ? `RAM: ${metrics.estimatedRamMb} MB · ${metrics.engineUsed}` : 'آماده پردازش'}
+          </div>
         </div>
       </div>
 
-      {/* Primary KPI Strip + Composition Bar */}
-      <div className="bg-white border border-slate-200/90 rounded-xl p-5 space-y-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-6 divide-y lg:divide-y-0 lg:divide-x lg:divide-x-reverse divide-slate-100">
-          <div className="pt-2 lg:pt-0 lg:pl-4">
-            <div className="text-xs text-slate-500">تعداد کل متون تحلیل‌شده</div>
-            <div className="mt-1.5 text-3xl font-bold text-slate-900 tabular-nums font-mono-num">
-              {toPersianDigits(stats.total)}
-            </div>
-            <div className="mt-1 text-xs text-slate-500 tabular-nums">
-              تکراری حذف‌شده: {toPersianDigits(project.metrics?.duplicatesDetected ?? 0)}
-            </div>
-          </div>
-
-          <div className="pt-2 lg:pt-0 lg:px-4">
-            <div className="text-xs text-slate-500">نظرات مثبت</div>
-            <div className="mt-1.5 text-3xl font-bold text-emerald-700 tabular-nums font-mono-num">
-              {toPersianDigits(stats.pctPos)}٪
-            </div>
-            <div className="mt-1 text-xs text-slate-500 tabular-nums">
-              {toPersianDigits(stats.counts.مثبت)} متن
-            </div>
-          </div>
-
-          <div className="pt-2 lg:pt-0 lg:px-4">
-            <div className="text-xs text-slate-500">نظرات منفی</div>
-            <div className="mt-1.5 text-3xl font-bold text-rose-700 tabular-nums font-mono-num">
-              {toPersianDigits(stats.pctNeg)}٪
-            </div>
-            <div className="mt-1 text-xs text-slate-500 tabular-nums">
-              {toPersianDigits(stats.counts.منفی)} متن
-            </div>
-          </div>
-
-          <div className="pt-2 lg:pt-0 lg:px-4">
-            <div className="text-xs text-slate-500">احساس دوگانه / ترکیبی</div>
-            <div className="mt-1.5 text-3xl font-bold text-amber-700 tabular-nums font-mono-num">
-              {toPersianDigits(stats.pctMix)}٪
-            </div>
-            <div className="mt-1 text-xs text-slate-500 tabular-nums">
-              {toPersianDigits(stats.counts.ترکیبی)} متن
-            </div>
-          </div>
-
-          <div className="pt-2 lg:pt-0 lg:pr-4">
-            <div className="text-xs text-slate-500">نظرات خنثی</div>
-            <div className="mt-1.5 text-3xl font-bold text-slate-700 tabular-nums font-mono-num">
-              {toPersianDigits(stats.pctNeu)}٪
-            </div>
-            <div className="mt-1 text-xs text-slate-500 tabular-nums">
-              {toPersianDigits(stats.counts.خنثی)} متن
-            </div>
-          </div>
-        </div>
-
-        <div className="pt-4 border-t border-slate-100">
-          <SentimentCompositionBar
-            positive={stats.counts.مثبت}
-            mixed={stats.counts.ترکیبی}
-            neutral={stats.counts.خنثی}
-            negative={stats.counts.منفی}
-          />
-        </div>
-      </div>
-
-      {/* Main Analytics Grid: Temporal Trend + Emotions */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 bg-white border border-slate-200/90 rounded-xl p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-          <div className="mb-4">
-            <h2 className="text-base font-semibold text-slate-900">روند تغییرات احساسات در طول زمان</h2>
-            <p className="text-xs text-slate-500 mt-0.5">{insights.sentimentShiftSummary}</p>
-          </div>
-          <TemporalSentimentChart data={insights.temporalTrend} />
-        </div>
-
-        <div className="lg:col-span-5 bg-white border border-slate-200/90 rounded-xl p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-base font-semibold text-slate-900">توزیع ۸ هیجان</h2>
+      {/* Executive Summary & Critical Alerts */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-slate-900">خلاصه مدیریتی و یافته‌های کلیدی</h2>
             <button
-              type="button"
-              onClick={() => onNavigate('emotions')}
-              className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap"
+              onClick={() => onNavigateTab('evaluation')}
+              className="text-xs text-blue-700 hover:underline flex items-center gap-1 whitespace-nowrap shrink-0"
             >
-              جزئیات هیجانات
+              <span>بررسی دقت و خطاها</span>
+              <ArrowUpLeft className="w-3.5 h-3.5" />
             </button>
           </div>
-          <HorizontalDistributionList
-            items={stats.emotionsRanked.map((e) => ({
-              label: e.label,
-              value: e.value,
-              colorClass:
-                e.label === 'شادی'
-                  ? 'bg-emerald-600'
-                  : e.label === 'خشم' || e.label === 'نفرت'
-                  ? 'bg-rose-600'
-                  : e.label === 'نگرانی' || e.label === 'ترس'
-                  ? 'bg-amber-600'
-                  : 'bg-blue-700',
-            }))}
-            emptyText="هیچ هیجانی در زیرمجموعه فیلترشده یافت نشد."
-          />
-        </div>
-      </div>
-
-      {/* Secondary Grid: Diverging Aspect Balance + Top Topics + Dissatisfaction */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-5 bg-white border border-slate-200/90 rounded-xl p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-base font-semibold text-slate-900">توازن مثبت و منفی جنبه‌ها</h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('aspects')}
-              className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap"
-            >
-              تحلیل جنبه‌ای
-            </button>
-          </div>
-          <DivergingAspectChart items={insights.mostCriticizedAspects.slice(0, 6)} />
+          <ul className="space-y-2.5 text-sm text-slate-700 leading-relaxed">
+            {insights.executiveSummary.map((line, i) => (
+              <li key={i} className="flex items-start gap-2.5">
+                <CheckCircle2 className="w-4 h-4 text-blue-700 shrink-0 mt-1" />
+                <span>{line}</span>
+              </li>
+            ))}
+          </ul>
         </div>
 
-        <div className="lg:col-span-4 bg-white border border-slate-200/90 rounded-xl p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-base font-semibold text-slate-900">موضوعات پرتکرار</h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('topics')}
-              className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap"
-            >
-              مدیریت موضوعات
-            </button>
-          </div>
-          <HorizontalDistributionList
-            items={project.topics.slice(0, 6).map((t) => ({
-              label: t.name,
-              value: t.docCount,
-              hint: `${toPersianDigits(t.percentage)}٪`,
-              colorClass:
-                t.dominantSentiment === 'مثبت'
-                  ? 'bg-emerald-600'
-                  : t.dominantSentiment === 'منفی'
-                  ? 'bg-rose-600'
-                  : 'bg-slate-600',
-            }))}
-          />
-        </div>
-
-        <div className="lg:col-span-3 bg-white border border-slate-200/90 rounded-xl p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-          <h2 className="text-base font-semibold text-slate-900 mb-4">کانون‌های نارضایتی</h2>
-          <HorizontalDistributionList
-            items={insights.topDissatisfactionReasons.slice(0, 5).map((r) => ({
-              label: r.label,
-              value: r.count,
-              hint: `${toPersianDigits(r.negativeRate)}٪`,
-              colorClass: 'bg-rose-600',
-            }))}
-            emptyText="مورد نارضایتی قابل توجهی ثبت نشده است."
-          />
-        </div>
-      </div>
-
-      {/* Engine 6: Integrated Relational Analysis Q&A Explorer */}
-      <div className="bg-white border border-slate-200/90 rounded-xl p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-        <div className="mb-4">
-          <h2 className="text-base font-semibold text-slate-900">تحلیل ترکیبی و پاسخ به پرسش‌های کلیدی</h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            تلفیق خودکار خروجی‌های قطبیت، ۸ هیجان، تحلیل جنبه‌ای و موضوعات برای کشف روابط پنهان در داده‌ها
-          </p>
-        </div>
-
-        <div className="flex flex-wrap gap-1.5 p-1 bg-slate-100 rounded-lg mb-4">
-          {relationalQuestions.map((q, idx) => (
-            <button
-              key={q.id}
-              type="button"
-              onClick={() => setActiveQuestionIdx(idx)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                activeQuestionIdx === idx
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {q.title}
-            </button>
-          ))}
-        </div>
-
-        <div className="border-t border-slate-100 pt-4">
-          {activeQuestionIdx === 0 && (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm text-right">
-                <thead>
-                  <tr className="border-b border-slate-200 text-xs text-slate-500">
-                    <th className="py-2 font-medium">عامل نارضایتی</th>
-                    <th className="py-2 font-medium">نوع</th>
-                    <th className="py-2 font-medium text-left">تعداد نظرات منفی</th>
-                    <th className="py-2 font-medium text-left">نرخ منفی / سهم</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {insights.topDissatisfactionReasons.map((item, idx) => (
-                    <tr key={idx} className="hover:bg-slate-50">
-                      <td className="py-2.5 font-medium text-slate-900">{item.label}</td>
-                      <td className="py-2.5 text-slate-600 text-xs">{item.type === 'aspect' ? 'جنبه' : 'موضوع'}</td>
-                      <td className="py-2.5 text-left tabular-nums font-mono-num text-rose-700">{toPersianDigits(item.count)}</td>
-                      <td className="py-2.5 text-left tabular-nums font-mono-num">{toPersianDigits(item.negativeRate)}٪</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {activeQuestionIdx === 1 && (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm text-right">
-                <thead>
-                  <tr className="border-b border-slate-200 text-xs text-slate-500">
-                    <th className="py-2 font-medium">موضوع</th>
-                    <th className="py-2 font-medium text-left">تعداد متون همراه با خشم</th>
-                    <th className="py-2 font-medium text-left">نرخ خشم در موضوع</th>
-                    <th className="py-2 font-medium text-left">کل متون موضوع</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {insights.angerTopics.map((t) => (
-                    <tr key={t.topicId} className="hover:bg-slate-50">
-                      <td className="py-2.5 font-medium text-slate-900">{t.topicName}</td>
-                      <td className="py-2.5 text-left tabular-nums font-mono-num text-rose-700">{toPersianDigits(t.angerCount)}</td>
-                      <td className="py-2.5 text-left tabular-nums font-mono-num">{toPersianDigits(t.angerRate)}٪</td>
-                      <td className="py-2.5 text-left tabular-nums font-mono-num">{toPersianDigits(t.totalDocs)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {activeQuestionIdx === 2 && (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm text-right">
-                <thead>
-                  <tr className="border-b border-slate-200 text-xs text-slate-500">
-                    <th className="py-2 font-medium">موضوع</th>
-                    <th className="py-2 font-medium text-left">متون دارای شادی / رضایت</th>
-                    <th className="py-2 font-medium text-left">نرخ رضایت</th>
-                    <th className="py-2 font-medium text-left">کل متون موضوع</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {insights.joyTopics.map((t) => (
-                    <tr key={t.topicId} className="hover:bg-slate-50">
-                      <td className="py-2.5 font-medium text-slate-900">{t.topicName}</td>
-                      <td className="py-2.5 text-left tabular-nums font-mono-num text-emerald-700">{toPersianDigits(t.joyAndPosCount)}</td>
-                      <td className="py-2.5 text-left tabular-nums font-mono-num">{toPersianDigits(t.satisfactionRate)}٪</td>
-                      <td className="py-2.5 text-left tabular-nums font-mono-num">{toPersianDigits(t.totalDocs)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {activeQuestionIdx === 3 && (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm text-right">
-                <thead>
-                  <tr className="border-b border-slate-200 text-xs text-slate-500">
-                    <th className="py-2 font-medium">موضوع مشترک در نظرات منفی</th>
-                    <th className="py-2 font-medium text-left">تعداد نظرات منفی/ترکیبی</th>
-                    <th className="py-2 font-medium text-left">سهم از کل نارضایتی‌ها</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {insights.negativeCommonTopics.map((t) => (
-                    <tr key={t.topicId} className="hover:bg-slate-50">
-                      <td className="py-2.5 font-medium text-slate-900">{t.topicName}</td>
-                      <td className="py-2.5 text-left tabular-nums font-mono-num">{toPersianDigits(t.negativeCount)}</td>
-                      <td className="py-2.5 text-left tabular-nums font-mono-num">{toPersianDigits(t.shareOfNegatives)}٪</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {activeQuestionIdx === 4 && (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm text-right">
-                <thead>
-                  <tr className="border-b border-slate-200 text-xs text-slate-500">
-                    <th className="py-2 font-medium">جنبه</th>
-                    <th className="py-2 font-medium">گروه</th>
-                    <th className="py-2 font-medium text-left">انتقاد منفی</th>
-                    <th className="py-2 font-medium text-left">تعریف مثبت</th>
-                    <th className="py-2 font-medium text-left">نرخ انتقاد</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {insights.mostCriticizedAspects.map((a) => (
-                    <tr key={a.aspect} className="hover:bg-slate-50">
-                      <td className="py-2.5 font-medium text-slate-900">{a.aspect}</td>
-                      <td className="py-2.5 text-xs text-slate-600">{a.group}</td>
-                      <td className="py-2.5 text-left tabular-nums font-mono-num text-rose-700">{toPersianDigits(a.negativeCount)}</td>
-                      <td className="py-2.5 text-left tabular-nums font-mono-num text-emerald-700">{toPersianDigits(a.positiveCount)}</td>
-                      <td className="py-2.5 text-left tabular-nums font-mono-num">{toPersianDigits(a.criticismRate)}٪</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {activeQuestionIdx === 5 && (
+        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <h2 className="text-sm font-semibold text-slate-900">هشدارهای عملیاتی و اولویت پیگیری</h2>
+          {insights.alerts.length === 0 ? (
+            <p className="text-xs text-slate-500 py-4">هشدار بحرانی در داده‌های فعلی شناسایی نشد.</p>
+          ) : (
             <div className="space-y-3">
-              <p className="text-sm font-medium text-slate-800">{insights.sentimentShiftSummary}</p>
-              <TemporalSentimentChart data={insights.temporalTrend} />
+              {insights.alerts.map((al) => (
+                <div
+                  key={al.id}
+                  className={`p-3 rounded-lg border text-xs space-y-1 ${
+                    al.severity === 'high'
+                      ? 'bg-rose-50/50 border-rose-200 text-rose-950'
+                      : 'bg-amber-50/50 border-amber-200 text-amber-950'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 font-semibold">
+                    {al.severity === 'high' ? (
+                      <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    )}
+                    <span>{al.title}</span>
+                  </div>
+                  <p className="text-slate-700 leading-relaxed">{al.description}</p>
+                </div>
+              ))}
             </div>
           )}
+        </div>
+      </div>
 
-          {activeQuestionIdx === 6 && (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm text-right">
-                <thead>
-                  <tr className="border-b border-slate-200 text-xs text-slate-500">
-                    <th className="py-2 font-medium">موضوع</th>
-                    <th className="py-2 font-medium text-left">متون ترکیبی</th>
-                    <th className="py-2 font-medium text-left">مثبت</th>
-                    <th className="py-2 font-medium text-left">منفی</th>
-                    <th className="py-2 font-medium text-left">شاخص تناقض</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {insights.contradictoryTopics.map((t) => (
-                    <tr key={t.topicId} className="hover:bg-slate-50">
-                      <td className="py-2.5 font-medium text-slate-900">{t.topicName}</td>
-                      <td className="py-2.5 text-left tabular-nums font-mono-num text-amber-700">{toPersianDigits(t.mixedCount)}</td>
-                      <td className="py-2.5 text-left tabular-nums font-mono-num text-emerald-700">{toPersianDigits(t.posCount)}</td>
-                      <td className="py-2.5 text-left tabular-nums font-mono-num text-rose-700">{toPersianDigits(t.negCount)}</td>
-                      <td className="py-2.5 text-left tabular-nums font-mono-num">{toPersianDigits(t.contradictionScore)}٪</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+      {/* Driver Impact + Verbatim Drill-Down (Chattermill / Qualtrics Driver iQ style) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                تحلیل پیشران‌های اثرگذار بر رضایت مشتری (Driver Impact)
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                سهم واقعی هر جنبه در افزایش یا کاهش شاخص کل رضایت — برای مشاهده شواهد روی هر مورد کلیک کنید
+              </p>
+            </div>
+            <button
+              onClick={() => onNavigateTab('aspect')}
+              className="text-xs text-blue-700 hover:underline whitespace-nowrap shrink-0"
+            >
+              جزئیات جنبه‌ها
+            </button>
+          </div>
+          <DriverImpactChart
+            drivers={insights.driverImpacts}
+            selectedDriver={activeDriver?.name ?? null}
+            onSelectDriver={(name) => setSelectedDriver(name)}
+          />
+        </div>
+
+        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <MessageSquareQuote className="w-4 h-4 text-blue-700" />
+              <span>شواهد متنی پیشران: {activeDriver ? activeDriver.name : 'انتخاب نشده'}</span>
+            </h2>
+            {activeDriver && (
+              <span className="text-xs text-slate-500 font-mono-num">
+                {activeDriver.positiveCount} مثبت · {activeDriver.negativeCount} منفی
+              </span>
+            )}
+          </div>
+
+          {!activeDriver || activeDriver.sampleQuotes.length === 0 ? (
+            <p className="text-xs text-slate-500 py-6 text-center">
+              یک پیشران را از نمودار مقابل انتخاب کنید.
+            </p>
+          ) : (
+            <div className="space-y-2.5 max-h-80 overflow-y-auto pl-1">
+              {activeDriver.sampleQuotes.map((q) => (
+                <div key={q.docId + q.text.slice(0, 10)} className="p-3 rounded-lg border border-slate-200 bg-slate-50/50 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs text-slate-500">
+                    <span className="font-mono-num">{q.docId}</span>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={
+                          q.sentiment === 'مثبت'
+                            ? 'text-emerald-700 font-semibold'
+                            : q.sentiment === 'منفی'
+                              ? 'text-rose-700 font-semibold'
+                              : 'text-amber-700 font-semibold'
+                        }
+                      >
+                        {q.sentiment}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono-num">اطمینان {Math.round(q.confidence * 100)}٪</span>
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-800 leading-relaxed">{q.text}</p>
+                </div>
+              ))}
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Sentiment Distribution, Confidence Calibration, Emotions */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-slate-900">توزیع قطبیت احساسات</h2>
+            <button
+              onClick={() => onNavigateTab('sentiment')}
+              className="text-xs text-blue-700 hover:underline whitespace-nowrap shrink-0"
+            >
+              مشاهده متون
+            </button>
+          </div>
+          <SentimentDonutChart distribution={insights.sentimentDistribution} />
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-slate-900">توزیع ضریب اطمینان تحلیل</h2>
+            <span className="text-xs text-slate-500 font-mono-num">
+              میانگین {insights.confidenceStats.avgConfidence}٪
+            </span>
+          </div>
+          <ConfidenceHistogramChart buckets={insights.confidenceStats.buckets} />
+          <div className="flex items-center justify-between text-xs text-slate-600 pt-1 border-t border-slate-100 font-mono-num">
+            <span>بالا (≥۸۰٪): {insights.confidenceStats.highCount}</span>
+            <span>متوسط: {insights.confidenceStats.mediumCount}</span>
+            <span>پایین: {insights.confidenceStats.lowCount}</span>
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-slate-900">طیف ۸ هیجان فارسی</h2>
+            <button
+              onClick={() => onNavigateTab('emotion')}
+              className="text-xs text-blue-700 hover:underline whitespace-nowrap shrink-0"
+            >
+              تحلیل هیجان
+            </button>
+          </div>
+          <EmotionBarsChart distribution={insights.emotionDistribution} />
+        </div>
+      </div>
+
+      {/* Top Keywords + Date Trends & Topics */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-slate-900">واژگان پرتکرار به تفکیک قطبیت</h2>
+            <span className="text-xs text-slate-500">کلیک برای جستجو در متون</span>
+          </div>
+          {insights.topKeywords.length === 0 ? (
+            <p className="text-xs text-slate-500 py-4">واژه پرتکراری استخراج نشد.</p>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {insights.topKeywords.map((kw) => {
+                const cls =
+                  kw.polarity === 'positive'
+                    ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100'
+                    : kw.polarity === 'negative'
+                      ? 'border-rose-200 bg-rose-50/70 text-rose-900 hover:bg-rose-100'
+                      : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100';
+                return (
+                  <button
+                    key={kw.word}
+                    type="button"
+                    onClick={() => {
+                      onSelectKeywordFilter?.(kw.word);
+                      onNavigateTab('sentiment');
+                    }}
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs flex items-center gap-1.5 transition-colors ${cls}`}
+                  >
+                    <span className="font-medium">{kw.word}</span>
+                    <span className="text-[11px] opacity-75 font-mono-num">({kw.count})</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-slate-900">روند زمانی و موضوعات برتر</h2>
+            <button
+              onClick={() => onNavigateTab('topic')}
+              className="text-xs text-blue-700 hover:underline whitespace-nowrap shrink-0"
+            >
+              {topics.length} موضوع شناسایی‌شده
+            </button>
+          </div>
+          <TrendLineChart trends={insights.dateTrends} />
         </div>
       </div>
     </div>
   );
-};
+}

@@ -4,8 +4,13 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import {
+  analyzeSingleTextCompare,
+  clearModelsCache,
+  finishSmartSession,
   getModelsStatus,
+  processSmartSessionBatch,
   runSmartNeuralAnalysis,
+  startSmartSession,
   warmupSmartModels,
 } from './server/neuralEngine';
 
@@ -75,8 +80,57 @@ async function startServer() {
       const status = await warmupSmartModels(smartModelId);
       res.json({ ok: true, ...status });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'خطا در بارگذاری مدل ترنسفورمر';
+      const message = err instanceof Error ? err.message : 'خطا در دانلود یا بارگذاری مدل ترنسفورمر';
       res.status(500).json({ ok: false, error: message });
+    }
+  });
+
+  app.post('/api/models/clear-cache', (_req, res) => {
+    const out = clearModelsCache();
+    res.json({ ok: out.ok, ...getModelsStatus() });
+  });
+
+  app.post('/api/analyze/smart-session/start', async (req, res) => {
+    try {
+      const out = await startSmartSession(req.body || {});
+      res.json({ ok: true, ...out });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'خطا در آماده‌سازی نشست تحلیل هوشمند';
+      res.status(500).json({ ok: false, error: message });
+    }
+  });
+
+  app.post('/api/analyze/smart-session/batch', async (req, res) => {
+    try {
+      const out = await processSmartSessionBatch(req.body || {});
+      res.json({ ok: true, ...out });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'خطا در پردازش دسته متون هوشمند';
+      res.status(500).json({ ok: false, error: message });
+    }
+  });
+
+  app.post('/api/analyze/smart-session/finish', async (req, res) => {
+    try {
+      const out = await finishSmartSession(req.body?.sessionId);
+      res.json({ ok: true, ...out });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'خطا در نهایی‌سازی خوشه‌بندی موضوعات';
+      res.status(500).json({ ok: false, error: message });
+    }
+  });
+
+  app.post('/api/analyze/single', async (req, res) => {
+    try {
+      const text = typeof req.body?.text === 'string' ? req.body.text : '';
+      if (!text.trim()) {
+        return res.status(400).json({ ok: false, error: 'لطفاً متنی برای تحلیل وارد کنید.' });
+      }
+      const out = await analyzeSingleTextCompare(req.body);
+      return res.json({ ok: true, ...out });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'خطا در تحلیل آنی متن';
+      return res.status(500).json({ ok: false, error: message });
     }
   });
 

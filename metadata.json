@@ -1,6 +1,6 @@
 {
   "name": "Farsi Insight",
-  "description": "سامانه تخصصی، سبک و یکپارچه تحلیل هوشمند متون فارسی — تحلیل احساسات، تشخیص هیجانات، تحلیل جنبه‌ای (ABSA) و کشف موضوعات",
+  "description": "سامانه تخصصی، محلی و بدون نیاز به GPU برای تحلیل هوشمند احساسات، هیجانات، جنبه‌ها و موضوعات متون فارسی با پشتیبانی از ParsBERT و مدل‌های آفلاین.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

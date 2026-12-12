@@ -211,33 +211,121 @@ export function runAnalysisPipeline(params: PipelineRunParams): {
   };
 }
 
-export async function executeSmartOrLightPipeline(params: PipelineRunParams): Promise<{
+export interface PipelineProgress {
+  stage: string;
+  completed: number;
+  total: number;
+  percent: number;
+}
+
+async function postJsonOrThrow(url: string, body: unknown) {
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const text = await resp.text();
+  let data: Record<string, unknown> | null = null;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = null;
+  }
+  if (!resp.ok || !data?.ok) {
+    const errMsg =
+      (typeof data?.error === 'string' && data.error) ||
+      `خطای سرور (${resp.status}) در ارتباط با موتور هوشمند ترنسفورمر فارسی`;
+    throw new Error(errMsg);
+  }
+  return data;
+}
+
+export async function executeSmartOrLightPipeline(
+  params: PipelineRunParams,
+  onProgress?: (progress: PipelineProgress) => void
+): Promise<{
   documents: AnalyzedDocument[];
   topics: TopicInfo[];
   metrics: ProcessingMetrics;
 }> {
   if (params.settings.engineTier === 'smart') {
-    const resp = await fetch('/api/analyze/smart', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        rawRows: params.rawRows,
-        existingDocs: params.existingDocs,
-        settings: params.settings,
-        customAspects: params.customAspects,
-        customLexicon: params.customLexicon,
-        annotations: params.annotations,
-      }),
+    const compactRows: RawInputRow[] = params.rawRows
+      ? params.rawRows.map((r, idx) => ({
+          id: r.id || `doc_${Date.now()}_${idx + 1}`,
+          text: r.text,
+          source: r.source,
+          date: r.date,
+        }))
+      : (params.existingDocs || []).map((d) => ({
+          id: d.id,
+          text: d.originalText,
+          source: d.source,
+          date: d.date,
+        }));
+
+    const total = compactRows.length;
+    const modelName =
+      params.settings.smartModelId === 'parsbert_mlm'
+        ? 'ParsBERT Base'
+        : 'Persian Sentiment BERT';
+
+    onProgress?.({
+      stage: `آماده‌سازی و بارگذاری مدل ${modelName} روی CPU...`,
+      completed: 0,
+      total,
+      percent: 6,
     });
 
-    const data = await resp.json().catch(() => null);
-    if (!resp.ok || !data?.ok) {
-      throw new Error(data?.error || 'خطا در اجرای موتور هوشمند ترنسفورمر فارسی');
+    const startData = await postJsonOrThrow('/api/analyze/smart-session/start', {
+      rows: compactRows,
+      settings: params.settings,
+      annotations: params.annotations,
+    });
+
+    const sessionId = String(startData.sessionId);
+    const BATCH_SIZE = 8;
+    let processed = 0;
+
+    for (let i = 0; i < compactRows.length; i += BATCH_SIZE) {
+      const chunk = compactRows.slice(i, i + BATCH_SIZE);
+      onProgress?.({
+        stage: `در حال تحلیل عصبی متون (${Math.min(i + chunk.length, total)} از ${total})...`,
+        completed: processed,
+        total,
+        percent: total > 0 ? Math.min(88, 12 + Math.round((processed / total) * 76)) : 50,
+      });
+
+      await postJsonOrThrow('/api/analyze/smart-session/batch', {
+        sessionId,
+        rows: chunk,
+        customAspects: params.customAspects,
+        customLexicon: params.customLexicon,
+      });
+      processed += chunk.length;
     }
+
+    onProgress?.({
+      stage: 'خوشه‌بندی معنایی موضوعات و محاسبه ضرایب اطمینان...',
+      completed: total,
+      total,
+      percent: 94,
+    });
+
+    const finishData = await postJsonOrThrow('/api/analyze/smart-session/finish', {
+      sessionId,
+    });
+
+    onProgress?.({
+      stage: 'تکمیل تحلیل هوشمند',
+      completed: total,
+      total,
+      percent: 100,
+    });
+
     return {
-      documents: data.documents,
-      topics: data.topics,
-      metrics: data.metrics,
+      documents: finishData.documents as AnalyzedDocument[],
+      topics: finishData.topics as TopicInfo[],
+      metrics: finishData.metrics as ProcessingMetrics,
     };
   }
 
