@@ -1,0 +1,312 @@
+# ============================================================
+# Universal Windows installer builder
+# Works for most projects exported from Google AI Studio / GitHub:
+#   - Vite / React / Vue / plain HTML apps (front-end only)
+#   - Apps with their own Node.js server (express + server.ts / server.js)
+# Usage: copy this single file to  .github/workflows/build-windows.yml
+#        then Actions -> "Build Windows installer" -> Run workflow
+# ============================================================
+name: Build Windows installer
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install project packages
+        run: |
+          if [ -f package.json ]; then
+            npm install --no-audit --no-fund || npm install --no-audit --no-fund --legacy-peer-deps
+          fi
+
+      - name: Build the web app
+        run: |
+          if [ -f package.json ]; then
+            npm run build --if-present
+          fi
+
+      - name: Create the desktop wrapper
+        run: |
+          cat > _desktop_gen.mjs <<'GEN_EOF'
+          // Universal "GitHub project -> Windows installer" generator.
+          // Runs inside GitHub Actions from the project root. It never modifies project files:
+          // everything is created inside the temporary folder "_desktop".
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import { execSync } from 'node:child_process';
+          import { pathToFileURL } from 'node:url';
+
+          const ROOT = process.cwd();
+          const OUT = path.join(ROOT, '_desktop');
+          const log = (...a) => console.log('[desktop]', ...a);
+          const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } };
+          const exists = (p) => fs.existsSync(p);
+
+          const pkg = readJson(path.join(ROOT, 'package.json'));
+          const meta = readJson(path.join(ROOT, 'metadata.json'));
+          const repoName = (process.env.GITHUB_REPOSITORY || '').split('/').pop() || path.basename(ROOT);
+
+          const title = (meta && meta.name) || (pkg && (pkg.productName || pkg.name)) || repoName;
+          const slug = (repoName || 'app').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'app';
+          const version = (pkg && /^\d+\.\d+\.\d+/.test(pkg.version || '') && pkg.version) || '1.0.0';
+          const description = (meta && meta.description) || (pkg && pkg.description) || title;
+          log('Project:', title, '| slug:', slug, '| version:', version);
+
+          // ---------- 1) find the built front-end ----------
+          let distSrc = null;
+          if (pkg) {
+            for (const d of ['dist', 'build', 'out', 'public']) {
+              if (exists(path.join(ROOT, d, 'index.html'))) { distSrc = path.join(ROOT, d); break; }
+            }
+          } else if (exists(path.join(ROOT, 'index.html'))) {
+            distSrc = ROOT; // plain HTML project
+          }
+          if (!distSrc) {
+            console.error('ERROR: no built web app found (no dist/build/out folder with index.html).');
+            process.exit(1);
+          }
+
+          // ---------- 2) find the server entry (if any) ----------
+          let serverEntry = null;
+          if (pkg && pkg.scripts) {
+            for (const key of ['start', 'dev', 'serve']) {
+              const cmd = pkg.scripts[key] || '';
+              const m = cmd.match(/(?:tsx|ts-node|node|bun)(?:\s+--?[\w-]+(?:=\S+)?)*\s+([\w./-]+\.(?:ts|mts|js|mjs|cjs))/);
+              if (m && exists(path.join(ROOT, m[1]))) { serverEntry = m[1]; break; }
+            }
+          }
+          if (!serverEntry && pkg) {
+            for (const c of ['server.ts', 'server.js', 'server/index.ts', 'server/index.js', 'src/server.ts', 'app.js', 'index.js']) {
+              if (exists(path.join(ROOT, c)) && /express|fastify|http\.createServer|listen\(/.test(fs.readFileSync(path.join(ROOT, c), 'utf8'))) { serverEntry = c; break; }
+            }
+          }
+          const mode = serverEntry ? 'server' : 'static';
+          log('Mode:', mode, serverEntry ? '(entry: ' + serverEntry + ')' : '');
+
+          // ---------- 3) create the wrapper folder ----------
+          fs.rmSync(OUT, { recursive: true, force: true });
+          fs.mkdirSync(OUT, { recursive: true });
+          const copyFilter = (src) => {
+            const rel = path.relative(distSrc, src).split(path.sep)[0];
+            return !['node_modules', '.git', '.github', '_desktop', '_desktop_gen.mjs'].includes(rel);
+          };
+          fs.cpSync(distSrc, path.join(OUT, 'dist'), { recursive: true, filter: copyFilter });
+
+          // seed folders (for example pre-downloaded AI models) copied beside the app
+          const extraResources = [];
+          for (const [folder, target] of [['models_cache', 'models_seed'], ['public_data', 'public_data']]) {
+            if (exists(path.join(ROOT, folder))) extraResources.push({ from: '../' + folder, to: target });
+          }
+
+          // ---------- 4) decide native / external modules ----------
+          const allDeps = Object.assign({}, pkg && pkg.devDependencies, pkg && pkg.dependencies);
+          const NATIVE = ['@huggingface/transformers', 'onnxruntime-node', 'sharp', 'better-sqlite3', 'sqlite3', 'canvas',
+            '@napi-rs/canvas', 'bcrypt', 'argon2', 'serialport', 'node-pty', 'fsevents', '@xenova/transformers'];
+          const externals = NATIVE.filter((n) => allDeps[n]);
+          const wrapperDeps = {};
+          for (const n of externals) if (n !== 'fsevents') wrapperDeps[n] = allDeps[n];
+
+          const wrapperPkg = {
+            name: slug,
+            productName: title,
+            version,
+            description,
+            author: title,
+            main: 'main.cjs',
+            private: true,
+            dependencies: wrapperDeps,
+            devDependencies: { electron: '^33.2.0', 'electron-builder': '^25.1.8', esbuild: '^0.25.0' },
+            build: {
+              appId: 'app.' + slug.replace(/-/g, '.'),
+              productName: title,
+              asar: false,
+              directories: { output: 'release' },
+              artifactName: slug + '-Setup-${version}.${ext}',
+              files: ['main.cjs', 'server.mjs', 'desktop-config.json', 'dist/**', 'package.json',
+                '!**/node_modules/onnxruntime-node/bin/napi-v*/darwin/**',
+                '!**/node_modules/onnxruntime-node/bin/napi-v*/linux/**'],
+              extraResources,
+              win: { target: [{ target: 'nsis', arch: ['x64'] }] },
+              nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true,
+                createDesktopShortcut: true, createStartMenuShortcut: true },
+            },
+          };
+          fs.writeFileSync(path.join(OUT, 'package.json'), JSON.stringify(wrapperPkg, null, 2));
+          fs.writeFileSync(path.join(OUT, 'desktop-config.json'), JSON.stringify({ mode, title, hasModelsSeed: extraResources.some((e) => e.to === 'models_seed') }, null, 2));
+
+          log('Installing Electron tools...');
+          execSync('npm install --no-audit --no-fund --legacy-peer-deps', { cwd: OUT, stdio: 'inherit' });
+
+          // ---------- 5) bundle the server ----------
+          if (mode === 'server') {
+            fs.writeFileSync(path.join(OUT, 'vite-stub.mjs'),
+              'export function createServer(){ throw new Error("dev server is not available in the installed app"); }\nexport default { createServer };\n');
+            const esbuild = await import(pathToFileURL(path.join(OUT, 'node_modules', 'esbuild', 'lib', 'main.js')).href);
+            await esbuild.build({
+              entryPoints: [path.join(ROOT, serverEntry)],
+              bundle: true,
+              platform: 'node',
+              format: 'esm',
+              target: 'node20',
+              outfile: path.join(OUT, 'server.mjs'),
+              external: externals,
+              alias: { vite: path.join(OUT, 'vite-stub.mjs') },
+              banner: { js: "import { createRequire as __cr } from 'module'; const require = __cr(import.meta.url);" },
+              define: { 'process.env.NODE_ENV': '"production"' },
+              logLevel: 'info',
+            });
+            log('Server bundled. External modules:', externals.join(', ') || 'none');
+          }
+
+          // ---------- 6) main process ----------
+          fs.writeFileSync(path.join(OUT, 'main.cjs'), String.raw`
+          const { app, BrowserWindow, dialog, Menu, shell } = require('electron');
+          const { fork } = require('child_process');
+          const path = require('path');
+          const fs = require('fs');
+          const net = require('net');
+          const http = require('http');
+
+          const config = JSON.parse(fs.readFileSync(path.join(__dirname, 'desktop-config.json'), 'utf8'));
+          let serverProcess = null, staticServer = null, mainWindow = null, logStream = null;
+
+          const LOADING = 'data:text/html;charset=utf-8,' + encodeURIComponent(
+            '<html dir="rtl"><body style="font-family:Tahoma,sans-serif;background:#0f172a;color:#e2e8f0;display:flex;' +
+            'align-items:center;justify-content:center;height:100vh;margin:0;flex-direction:column">' +
+            '<h2>' + config.title + '</h2><p>در حال آماده‌سازی برنامه...</p></body></html>');
+
+          const MIME = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.mjs':'text/javascript; charset=utf-8',
+            '.css':'text/css; charset=utf-8', '.json':'application/json; charset=utf-8', '.png':'image/png', '.jpg':'image/jpeg',
+            '.jpeg':'image/jpeg', '.gif':'image/gif', '.svg':'image/svg+xml', '.ico':'image/x-icon', '.webp':'image/webp',
+            '.woff':'font/woff', '.woff2':'font/woff2', '.ttf':'font/ttf', '.txt':'text/plain; charset=utf-8',
+            '.wasm':'application/wasm', '.map':'application/json', '.mp3':'audio/mpeg', '.mp4':'video/mp4' };
+
+          function freePort() {
+            return new Promise((resolve, reject) => {
+              const s = net.createServer();
+              s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); });
+              s.on('error', reject);
+            });
+          }
+
+          function probe(port) {
+            return new Promise((resolve) => {
+              const req = http.get({ host: '127.0.0.1', port, path: '/', timeout: 1500 }, (res) => { res.resume(); resolve(true); });
+              req.on('error', () => resolve(false));
+              req.on('timeout', () => { req.destroy(); resolve(false); });
+            });
+          }
+
+          async function waitForPort(getPorts, timeoutMs) {
+            const start = Date.now();
+            while (Date.now() - start < timeoutMs) {
+              for (const p of getPorts()) if (await probe(p)) return p;
+              await new Promise((r) => setTimeout(r, 500));
+            }
+            throw new Error('برنامه در زمان مناسب آماده نشد. فایل گزارش: ' + path.join(app.getPath('userData'), 'server.log'));
+          }
+
+          function startStatic() {
+            const root = path.join(__dirname, 'dist');
+            return new Promise((resolve) => {
+              staticServer = http.createServer((req, res) => {
+                let p = decodeURIComponent((req.url || '/').split('?')[0]);
+                let file = path.normalize(path.join(root, p));
+                if (!file.startsWith(root)) { res.writeHead(403); return res.end(); }
+                if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
+                if (!fs.existsSync(file)) file = path.join(root, 'index.html');
+                res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream' });
+                fs.createReadStream(file).pipe(res);
+              });
+              staticServer.listen(0, '127.0.0.1', () => resolve(staticServer.address().port));
+            });
+          }
+
+          async function startServerMode() {
+            const userData = app.getPath('userData');
+            const dataDir = path.join(userData, 'data');
+            const modelsDir = path.join(userData, 'models_cache');
+            fs.mkdirSync(dataDir, { recursive: true });
+            fs.mkdirSync(modelsDir, { recursive: true });
+            const seed = path.join(process.resourcesPath || '', 'models_seed');
+            if (app.isPackaged && fs.existsSync(seed)) {
+              try { fs.cpSync(seed, modelsDir, { recursive: true, force: false, errorOnExist: false }); } catch (e) {}
+            }
+            logStream = fs.createWriteStream(path.join(userData, 'server.log'), { flags: 'a' });
+            const port = await freePort();
+            let announced = null;
+            serverProcess = fork(path.join(__dirname, 'server.mjs'), [], {
+              cwd: userData,
+              stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+              env: Object.assign({}, process.env, {
+                ELECTRON_RUN_AS_NODE: '1', NODE_ENV: 'production', PORT: String(port), HOST: '127.0.0.1',
+                DATA_DIR: dataDir, MODELS_DIR: modelsDir, APP_DIST: path.join(__dirname, 'dist'),
+              }),
+            });
+            const onData = (buf) => {
+              const text = buf.toString();
+              logStream.write(text);
+              const m = text.match(/https?:\/\/[^\s:]+:(\d{2,5})/);
+              if (m && !announced) announced = Number(m[1]);
+            };
+            serverProcess.stdout.on('data', onData);
+            serverProcess.stderr.on('data', onData);
+            serverProcess.on('exit', (code) => {
+              serverProcess = null;
+              if (!app.isQuitting && code) {
+                dialog.showErrorBox(config.title, 'بخش داخلی برنامه به صورت غیرمنتظره بسته شد.\nگزارش: ' + path.join(userData, 'server.log'));
+                app.quit();
+              }
+            });
+            return waitForPort(() => (announced ? [announced, port] : [port]), 90000);
+          }
+
+          async function createWindow() {
+            mainWindow = new BrowserWindow({ width: 1400, height: 900, minWidth: 900, minHeight: 600, backgroundColor: '#0f172a',
+              title: config.title, autoHideMenuBar: true, webPreferences: { contextIsolation: true, nodeIntegration: false } });
+            Menu.setApplicationMenu(null);
+            mainWindow.loadURL(LOADING);
+            mainWindow.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
+            try {
+              const port = config.mode === 'server' ? await startServerMode() : await startStatic();
+              await mainWindow.loadURL('http://127.0.0.1:' + port);
+            } catch (err) {
+              dialog.showErrorBox(config.title, String(err && err.message ? err.message : err));
+              app.quit();
+            }
+          }
+
+          if (!app.requestSingleInstanceLock()) {
+            app.quit();
+          } else {
+            app.on('second-instance', () => { if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); } });
+            app.whenReady().then(createWindow);
+            app.on('before-quit', () => { app.isQuitting = true; if (serverProcess) serverProcess.kill(); if (staticServer) staticServer.close(); });
+            app.on('window-all-closed', () => app.quit());
+          }
+          `);
+          log('Wrapper ready in', OUT);
+          GEN_EOF
+          node _desktop_gen.mjs
+
+      - name: Build Windows installer
+        working-directory: _desktop
+        run: npx electron-builder --win nsis --x64 --publish never
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-Installer
+          path: _desktop/release/*.exe
+          if-no-files-found: error
