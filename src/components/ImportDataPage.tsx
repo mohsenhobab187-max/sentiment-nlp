@@ -1,8 +1,22 @@
-import React, { useState } from 'react';
-import { Upload, FileSpreadsheet, Plus, Trash2, Download, Play } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Upload, FileSpreadsheet, Plus, Trash2, Download, Play, Cpu } from 'lucide-react';
 import { toPersianDigits } from '../engines/preprocessing';
-import { EngineSettings, ProjectData, RawInputRow } from '../types/farsiInsight';
+import {
+  EngineSettings,
+  ProjectData,
+  RawInputRow,
+  SmartModelId,
+} from '../types/farsiInsight';
 import { downloadSampleExcel, ParsedSpreadsheet, parseSpreadsheetFile } from '../utils/exportUtils';
+
+interface ModelStatusItem {
+  key: string;
+  id: string;
+  label: string;
+  task: string;
+  cachedOnDisk: boolean;
+  loadedInMemory: boolean;
+}
 
 interface ImportDataPageProps {
   project: ProjectData;
@@ -36,6 +50,45 @@ export const ImportDataPage: React.FC<ImportDataPageProps> = ({
   const [newProjDesc, setNewProjDesc] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
+  const [modelsStatus, setModelsStatus] = useState<ModelStatusItem[]>([]);
+  const [serverRamMb, setServerRamMb] = useState<number | null>(null);
+  const [isWarming, setIsWarming] = useState(false);
+
+  const fetchModelStatus = async () => {
+    try {
+      const resp = await fetch('/api/models/status');
+      if (resp.ok) {
+        const data = await resp.json();
+        setModelsStatus(data.models || []);
+        setServerRamMb(data.serverRamMb ?? null);
+      }
+    } catch {
+      // offline or unreachable
+    }
+  };
+
+  useEffect(() => {
+    fetchModelStatus();
+  }, [project.metrics?.lastRunAt]);
+
+  const handleWarmupModels = async () => {
+    setIsWarming(true);
+    try {
+      const resp = await fetch('/api/models/warmup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ smartModelId: project.settings.smartModelId }),
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        setModelsStatus(data.models || []);
+        setServerRamMb(data.serverRamMb ?? null);
+      }
+    } finally {
+      setIsWarming(false);
+    }
+  };
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -47,7 +100,6 @@ export const ImportDataPage: React.FC<ImportDataPageProps> = ({
         return;
       }
       setParsedFile(parsed);
-      // Auto-guess Persian or English column names
       const guessText =
         parsed.headers.find((h) => /متن|نظر|پیام|کامنت|text|comment|review|body/i.test(h)) ||
         parsed.headers[0];
@@ -103,19 +155,17 @@ export const ImportDataPage: React.FC<ImportDataPageProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Project Management + Engine Settings */}
+      {/* Project Management + Dual Engine Configuration */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 bg-white border border-slate-200/90 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.04)] p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-base font-semibold text-slate-900">مدیریت پروژه‌های محلی</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                تمامی داده‌ها روی دستگاه شما ذخیره می‌شوند و تحلیل متون بدون ارسال به سرویس خارجی انجام می‌گیرد.
-              </p>
-            </div>
+        <div className="lg:col-span-6 bg-white border border-slate-200/90 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.04)] p-5 space-y-4">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">مدیریت پروژه‌های محلی</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              تمامی داده‌ها و مدل‌های کش‌شده روی دستگاه شما نگهداری می‌شوند.
+            </p>
           </div>
 
-          <div className="divide-y divide-slate-100 border border-slate-200 rounded-md">
+          <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
             {allProjects.map((p) => {
               const isActive = p.id === project.id;
               return (
@@ -130,12 +180,13 @@ export const ImportDataPage: React.FC<ImportDataPageProps> = ({
                       <span className="mx-1.5" aria-hidden="true">·</span>
                       {toPersianDigits(p.topics.length)} موضوع
                       <span className="mx-1.5" aria-hidden="true">·</span>
-                      آخرین بروزرسانی: {new Date(p.updatedAt).toLocaleDateString('fa-IR')}
+                      {new Date(p.updatedAt).toLocaleDateString('fa-IR')}
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {!isActive && (
                       <button
+                        type="button"
                         onClick={() => onSwitchProject(p.id)}
                         className="px-3 py-1.5 text-xs font-medium border border-slate-300 rounded-md hover:bg-slate-50 text-slate-700 whitespace-nowrap"
                       >
@@ -143,21 +194,23 @@ export const ImportDataPage: React.FC<ImportDataPageProps> = ({
                       </button>
                     )}
                     {isActive && (
-                      <span className="text-xs font-semibold text-blue-700 px-2">پروژه فعال</span>
+                      <span className="text-xs font-semibold text-blue-700 px-2">فعال</span>
                     )}
                     {allProjects.length > 1 && (
                       confirmDeleteId === p.id ? (
                         <div className="flex items-center gap-1">
                           <button
+                            type="button"
                             onClick={() => {
                               onDeleteProject(p.id);
                               setConfirmDeleteId(null);
                             }}
-                            className="px-2.5 py-1 text-xs font-medium bg-red-700 text-white rounded-md hover:bg-red-800 whitespace-nowrap"
+                            className="px-2.5 py-1 text-xs font-medium bg-rose-700 text-white rounded-md hover:bg-rose-800 whitespace-nowrap"
                           >
                             تایید حذف
                           </button>
                           <button
+                            type="button"
                             onClick={() => setConfirmDeleteId(null)}
                             className="px-2 py-1 text-xs text-slate-600 hover:text-slate-900"
                           >
@@ -166,9 +219,10 @@ export const ImportDataPage: React.FC<ImportDataPageProps> = ({
                         </div>
                       ) : (
                         <button
+                          type="button"
                           onClick={() => setConfirmDeleteId(p.id)}
                           aria-label={`حذف پروژه ${p.name}`}
-                          className="p-1.5 text-slate-400 hover:text-red-700 rounded-md"
+                          className="p-1.5 text-slate-400 hover:text-rose-700 rounded-md"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -185,32 +239,147 @@ export const ImportDataPage: React.FC<ImportDataPageProps> = ({
               type="text"
               value={newProjName}
               onChange={(e) => setNewProjName(e.target.value)}
-              placeholder="نام پروژه جدید (مثلاً: نظرسنجی پاییز ۱۴۰۳)"
-              className="flex-1 min-w-[200px] text-sm border border-slate-300 rounded-md px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              placeholder="نام پروژه جدید..."
+              className="flex-1 min-w-[160px] text-xs border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
             <input
               type="text"
               value={newProjDesc}
               onChange={(e) => setNewProjDesc(e.target.value)}
               placeholder="توضیح کوتاه (اختیاری)"
-              className="flex-1 min-w-[180px] text-sm border border-slate-300 rounded-md px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="flex-1 min-w-[140px] text-xs border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 text-sm font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 whitespace-nowrap"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-3.5 h-3.5" />
               ساخت پروژه
             </button>
           </form>
         </div>
 
-        {/* Performance & Modular Engine Controls */}
-        <div className="lg:col-span-5 bg-white border border-slate-200/90 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.04)] p-5 space-y-4">
-          <h2 className="text-base font-semibold text-slate-900">تنظیمات موتورها و مصرف منابع</h2>
-          <div className="space-y-3">
+        {/* Light vs Smart (ParsBERT / Persian BERT + Emotion Embedder) Settings */}
+        <div className="lg:col-span-6 bg-white border border-slate-200/90 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.04)] p-5 space-y-4">
+          <div className="flex items-center justify-between gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1.5">حالت پردازش سخت‌افزاری</label>
+              <h2 className="text-base font-semibold text-slate-900">انتخاب موتور تحلیل و مدل‌های تخصصی فارسی</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                انتخاب میان موتور سبک فوری و موتور هوشمند عصبی (ParsBERT و مدل‌های کوانتیزه‌شده ONNX)
+              </p>
+            </div>
+            <Cpu className="w-5 h-5 text-blue-700 shrink-0" />
+          </div>
+
+          {/* Primary Tier Selector */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-1 bg-slate-100 rounded-lg">
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ ...project.settings, engineTier: 'light' })}
+              className={`text-right p-3 rounded-md transition-colors ${
+                project.settings.engineTier !== 'smart'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <div className="text-xs font-bold">موتور سبک و فوری</div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                قواعد فارسی + TF-IDF و NMF · زیر ۱۰۰ میلی‌ثانیه · ~۱۸ مگابایت RAM
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ ...project.settings, engineTier: 'smart' })}
+              className={`text-right p-3 rounded-md transition-colors ${
+                project.settings.engineTier === 'smart'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <div className="text-xs font-bold text-blue-800">موتور هوشمندتر (ترنسفورمر فارسی)</div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                ParsBERT / Persian BERT + تشخیص معنایی ۸ هیجان و ABSA عصبی روی CPU
+              </div>
+            </button>
+          </div>
+
+          {project.settings.engineTier === 'smart' ? (
+            <div className="space-y-3 pt-1">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  مدل تخصصی ترنسفورمر فارسی
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {(
+                    [
+                      {
+                        id: 'cinesense_persian_bert',
+                        title: 'Persian Sentiment BERT (CineSense INT8)',
+                        desc: 'دقت بسیار بالا در قطبیت فارسی و محاوره + MiniLM هیجان',
+                      },
+                      {
+                        id: 'parsbert_mlm',
+                        title: 'ParsBERT Base (HooshvareLab ONNX Q4)',
+                        desc: 'مدل پایه فارسی ParsBERT استخراج‌شده + MiniLM هیجان',
+                      },
+                    ] as Array<{ id: SmartModelId; title: string; desc: string }>
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => onUpdateSettings({ ...project.settings, smartModelId: m.id })}
+                      className={`text-right p-2.5 rounded-lg border text-xs transition-colors ${
+                        project.settings.smartModelId === m.id
+                          ? 'border-blue-600 bg-blue-50/60 text-slate-900'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="font-semibold">{m.title}</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">{m.desc}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {modelsStatus.length > 0 && (
+                <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 text-xs">
+                  {modelsStatus.map((ms) => (
+                    <div key={ms.key} className="px-3 py-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-medium text-slate-800 truncate">{ms.label}</div>
+                        <div className="text-[11px] text-slate-500">{ms.task}</div>
+                      </div>
+                      <div className="text-[11px] shrink-0 text-slate-600 tabular-nums">
+                        {ms.loadedInMemory
+                          ? 'بارگذاری‌شده در حافظه'
+                          : ms.cachedOnDisk
+                          ? 'آماده در کش محلی'
+                          : 'دانلود در اولین اجرا'}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={handleWarmupModels}
+                  disabled={isWarming}
+                  className="px-3.5 py-1.5 text-xs font-medium border border-slate-300 rounded-lg bg-white text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  {isWarming ? 'در حال بارگذاری مدل در حافظه...' : 'پیش‌بارگذاری مدل‌ها در حافظه (برای اجرای آفلاین)'}
+                </button>
+                {serverRamMb !== null && (
+                  <span className="text-[11px] text-slate-500 font-mono-num tabular-nums">
+                    حافظه سرور: {toPersianDigits(serverRamMb)} MB
+                  </span>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1.5">دقت موتور سبک</label>
               <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-lg">
                 <button
                   type="button"
@@ -221,7 +390,7 @@ export const ImportDataPage: React.FC<ImportDataPageProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  حالت سبک (کم‌مصرف CPU)
+                  فوق‌سبک (K-Means سریع)
                 </button>
                 <button
                   type="button"
@@ -232,53 +401,54 @@ export const ImportDataPage: React.FC<ImportDataPageProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  حالت دقیق (NMF + دوگرمی)
+                  دقیق (NMF + دوگرمی)
                 </button>
               </div>
             </div>
+          )}
 
-            <div className="grid grid-cols-2 gap-2.5 pt-1">
-              {[
-                { key: 'enableSentiment', label: 'تحلیل قطبیت احساسات' },
-                { key: 'enableEmotion', label: 'تشخیص ۸ هیجان' },
-                { key: 'enableAspect', label: 'تحلیل جنبه‌ای (ABSA)' },
-                { key: 'enableTopic', label: 'استخراج موضوعات' },
-                { key: 'deduplicateTexts', label: 'حذف متون تکراری' },
-                { key: 'maskPiiInReports', label: 'مخفی‌سازی اطلاعات شخصی' },
-              ].map((item) => {
-                const checked = Boolean(project.settings[item.key as keyof EngineSettings]);
-                return (
-                  <label
-                    key={item.key}
-                    className="flex items-center gap-2 text-xs text-slate-700 p-2 border border-slate-200 rounded-md cursor-pointer hover:bg-slate-50"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={(e) =>
-                        onUpdateSettings({
-                          ...project.settings,
-                          [item.key]: e.target.checked,
-                        })
-                      }
-                      className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
-                    />
-                    <span>{item.label}</span>
-                  </label>
-                );
-              })}
-            </div>
-
-            {project.metrics && (
-              <div className="text-xs text-slate-600 pt-2 border-t border-slate-100 tabular-nums">
-                گزارش آخرین اجرا: زمان {toPersianDigits(project.metrics.durationMs)} میلی‌ثانیه · حافظه تخمینی {toPersianDigits(project.metrics.estimatedRamMb)} مگابایت · متن تکراری {toPersianDigits(project.metrics.duplicatesDetected)} · نامعتبر {toPersianDigits(project.metrics.invalidDetected)}
-              </div>
-            )}
+          {/* Modular Engine Toggles */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+            {[
+              { key: 'enableSentiment', label: 'تحلیل قطبیت' },
+              { key: 'enableEmotion', label: 'تشخیص ۸ هیجان' },
+              { key: 'enableAspect', label: 'تحلیل جنبه‌ای' },
+              { key: 'enableTopic', label: 'استخراج موضوعات' },
+              { key: 'deduplicateTexts', label: 'حذف تکراری‌ها' },
+              { key: 'maskPiiInReports', label: 'پوشش اطلاعات شخصی' },
+            ].map((item) => {
+              const checked = Boolean(project.settings[item.key as keyof EngineSettings]);
+              return (
+                <label
+                  key={item.key}
+                  className="flex items-center gap-2 text-xs text-slate-700 p-2 border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-50"
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        ...project.settings,
+                        [item.key]: e.target.checked,
+                      })
+                    }
+                    className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                  />
+                  <span>{item.label}</span>
+                </label>
+              );
+            })}
           </div>
+
+          {project.metrics && (
+            <div className="text-xs text-slate-600 pt-2 border-t border-slate-100 tabular-nums">
+              آخرین اجرا: {project.metrics.engineUsed || 'موتور سبک'} · زمان {toPersianDigits(project.metrics.durationMs)} ms · حافظه ~{toPersianDigits(project.metrics.estimatedRamMb)} MB
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Excel / CSV Upload & Column Mapping */}
+      {/* Excel / CSV Upload & Direct Text Entry */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-7 bg-white border border-slate-200/90 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.04)] p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -291,14 +461,14 @@ export const ImportDataPage: React.FC<ImportDataPageProps> = ({
             <button
               type="button"
               onClick={downloadSampleExcel}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-300 rounded-md text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" />
               دانلود فایل اکسل نمونه فارسی
             </button>
           </div>
 
-          <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 rounded-lg p-6 cursor-pointer hover:border-blue-600 hover:bg-blue-50/30 transition-colors">
+          <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 rounded-xl p-6 cursor-pointer hover:border-blue-600 hover:bg-blue-50/30 transition-colors">
             <FileSpreadsheet className="w-8 h-8 text-slate-400 mb-2" />
             <span className="text-sm font-medium text-slate-800">فایل Excel یا CSV را انتخاب کنید</span>
             <span className="text-xs text-slate-500 mt-1">مناسب برای تحلیل چند صد تا چند هزار متن فارسی</span>
@@ -311,7 +481,7 @@ export const ImportDataPage: React.FC<ImportDataPageProps> = ({
           </label>
 
           {uploadError && (
-            <div className="p-3 text-xs text-red-800 bg-red-50 border border-red-200 rounded-md">
+            <div className="p-3 text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-lg">
               {uploadError}
             </div>
           )}
@@ -329,7 +499,7 @@ export const ImportDataPage: React.FC<ImportDataPageProps> = ({
                   <select
                     value={textCol}
                     onChange={(e) => setTextCol(e.target.value)}
-                    className="w-full text-xs border border-slate-300 rounded-md px-2.5 py-2 bg-white"
+                    className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-2 bg-white"
                   >
                     {parsedFile.headers.map((h) => (
                       <option key={h} value={h}>{h}</option>
@@ -342,7 +512,7 @@ export const ImportDataPage: React.FC<ImportDataPageProps> = ({
                   <select
                     value={sourceCol}
                     onChange={(e) => setSourceCol(e.target.value)}
-                    className="w-full text-xs border border-slate-300 rounded-md px-2.5 py-2 bg-white"
+                    className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-2 bg-white"
                   >
                     <option value="">نام فایل ({parsedFile.fileName})</option>
                     {parsedFile.headers.map((h) => (
@@ -356,7 +526,7 @@ export const ImportDataPage: React.FC<ImportDataPageProps> = ({
                   <select
                     value={dateCol}
                     onChange={(e) => setDateCol(e.target.value)}
-                    className="w-full text-xs border border-slate-300 rounded-md px-2.5 py-2 bg-white"
+                    className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-2 bg-white"
                   >
                     <option value="">بدون تاریخ</option>
                     {parsedFile.headers.map((h) => (
@@ -366,8 +536,7 @@ export const ImportDataPage: React.FC<ImportDataPageProps> = ({
                 </div>
               </div>
 
-              {/* Preview Table */}
-              <div className="overflow-x-auto border border-slate-200 rounded-md">
+              <div className="overflow-x-auto border border-slate-200 rounded-lg">
                 <table className="w-full text-xs text-right">
                   <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                     <tr>
@@ -412,7 +581,7 @@ export const ImportDataPage: React.FC<ImportDataPageProps> = ({
                 <button
                   type="button"
                   onClick={handleConfirmFileImport}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-blue-700 text-white rounded-md hover:bg-blue-800 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-blue-700 text-white rounded-lg hover:bg-blue-800 whitespace-nowrap"
                 >
                   <Upload className="w-3.5 h-3.5" />
                   اجرای پیش‌پردازش و تحلیل کامل
@@ -438,7 +607,7 @@ export const ImportDataPage: React.FC<ImportDataPageProps> = ({
             placeholder="مثال:
 کیفیت محصول عالی بود ولی قیمتش واقعاً غیرمنطقی است و پشتیبانی هم پاسخگو نیست.
 از کیفیت خدمات خوشحالم، اما واقعاً از این همه تأخیر عصبانی هستم."
-            className="w-full text-sm border border-slate-300 rounded-md p-3 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600"
+            className="w-full text-sm border border-slate-300 rounded-lg p-3 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600"
           />
 
           <div className="grid grid-cols-2 gap-3">
@@ -448,7 +617,7 @@ export const ImportDataPage: React.FC<ImportDataPageProps> = ({
                 type="text"
                 value={directSource}
                 onChange={(e) => setDirectSource(e.target.value)}
-                className="w-full text-xs border border-slate-300 rounded-md px-2.5 py-1.5"
+                className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1.5"
               />
             </div>
             <div>
@@ -457,7 +626,7 @@ export const ImportDataPage: React.FC<ImportDataPageProps> = ({
                 type="text"
                 value={directDate}
                 onChange={(e) => setDirectDate(e.target.value)}
-                className="w-full text-xs border border-slate-300 rounded-md px-2.5 py-1.5 font-mono-num"
+                className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono-num"
               />
             </div>
           </div>
@@ -466,7 +635,7 @@ export const ImportDataPage: React.FC<ImportDataPageProps> = ({
             type="button"
             onClick={handleDirectIngest}
             disabled={!directText.trim()}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium bg-blue-700 text-white rounded-md hover:bg-blue-800 disabled:opacity-40 whitespace-nowrap"
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium bg-blue-700 text-white rounded-lg hover:bg-blue-800 disabled:opacity-40 whitespace-nowrap"
           >
             <Play className="w-4 h-4" />
             افزودن و تحلیل فوری متون

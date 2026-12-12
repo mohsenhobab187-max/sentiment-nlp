@@ -12,6 +12,10 @@ export type EmotionType =
 
 export type ProcessingMode = 'light' | 'accurate';
 
+export type EngineTier = 'light' | 'smart';
+
+export type SmartModelId = 'cinesense_persian_bert' | 'parsbert_mlm';
+
 export type SentimentModelType = 'general_persian' | 'custom_adapted';
 
 export interface CustomAspectDef {
@@ -28,6 +32,8 @@ export interface CustomLexiconEntry {
 }
 
 export interface EngineSettings {
+  engineTier: EngineTier;
+  smartModelId: SmartModelId;
   processingMode: ProcessingMode;
   sentimentModel: SentimentModelType;
   enableSentiment: boolean;
@@ -68,6 +74,7 @@ export interface SentimentResult {
   secondaryModelLabel?: SentimentLabel;
   modelDisagreement?: boolean;
   isLowConfidence: boolean;
+  engineUsed?: string;
 }
 
 export interface EmotionDetection {
@@ -176,6 +183,7 @@ export interface ProcessingMetrics {
   durationMs: number;
   estimatedRamMb: number;
   lastRunAt: string;
+  engineUsed?: string;
 }
 
 export interface ProjectData {

@@ -3,6 +3,11 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
+import {
+  getModelsStatus,
+  runSmartNeuralAnalysis,
+  warmupSmartModels,
+} from './server/neuralEngine';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -58,6 +63,31 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, mode: 'local-offline-ready' });
+  });
+
+  app.get('/api/models/status', (_req, res) => {
+    res.json(getModelsStatus());
+  });
+
+  app.post('/api/models/warmup', async (req, res) => {
+    try {
+      const smartModelId = req.body?.smartModelId || 'cinesense_persian_bert';
+      const status = await warmupSmartModels(smartModelId);
+      res.json({ ok: true, ...status });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'خطا در بارگذاری مدل ترنسفورمر';
+      res.status(500).json({ ok: false, error: message });
+    }
+  });
+
+  app.post('/api/analyze/smart', async (req, res) => {
+    try {
+      const result = await runSmartNeuralAnalysis(req.body);
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'خطا در اجرای موتور هوشمند ترنسفورمر';
+      res.status(500).json({ ok: false, error: message });
+    }
   });
 
   app.get('/api/projects', (_req, res) => {

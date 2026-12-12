@@ -20,7 +20,10 @@ import { ReportPage } from './components/ReportPage';
 import { SentimentPage } from './components/SentimentPage';
 import { TopicPage } from './components/TopicPage';
 import { DEFAULT_ASPECT_DEFINITIONS } from './engines/aspect';
-import { getDefaultEngineSettings, runAnalysisPipeline } from './engines/pipeline';
+import {
+  executeSmartOrLightPipeline,
+  getDefaultEngineSettings,
+} from './engines/pipeline';
 import {
   mergeTopicsInProject,
   renameTopicInProject,
@@ -113,6 +116,7 @@ function WorkspaceApp() {
   const [activeTab, setActiveTab] = useState<NavTabId>('dashboard');
   const [isLoading, setIsLoading] = useState(true);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [engineError, setEngineError] = useState<string | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -144,16 +148,17 @@ function WorkspaceApp() {
     await saveProject(updated);
   };
 
-  const reRunPipeline = (
+  const reRunPipeline = async (
     proj: ProjectData,
     overrides: Partial<ProjectData> = {},
     rawRows?: RawInputRow[],
     forceReanalyze = true
   ) => {
     setIsProcessing(true);
+    setEngineError(null);
     try {
       const merged: ProjectData = { ...proj, ...overrides };
-      const result = runAnalysisPipeline({
+      const result = await executeSmartOrLightPipeline({
         rawRows,
         existingDocs: rawRows ? undefined : merged.documents,
         settings: merged.settings,
@@ -170,16 +175,25 @@ function WorkspaceApp() {
         metrics: result.metrics,
         updatedAt: new Date().toISOString(),
       };
-      persistUpdatedProject(finalProject);
+      await persistUpdatedProject(finalProject);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'خطا در اجرای موتور تحلیل';
+      setEngineError(msg);
     } finally {
       setIsProcessing(false);
     }
   };
 
-  const handleIngestRows = (rows: RawInputRow[], mode: 'append' | 'replace') => {
+  const handleSwitchEngineTier = (tier: 'light' | 'smart') => {
+    if (!activeProject || activeProject.settings.engineTier === tier) return;
+    const nextSettings: EngineSettings = { ...activeProject.settings, engineTier: tier };
+    reRunPipeline(activeProject, { settings: nextSettings }, undefined, true);
+  };
+
+  const handleIngestRows = async (rows: RawInputRow[], mode: 'append' | 'replace') => {
     if (!activeProject) return;
     if (mode === 'replace') {
-      reRunPipeline(activeProject, {}, rows, true);
+      await reRunPipeline(activeProject, {}, rows, true);
     } else {
       const existingAsRaw: RawInputRow[] = activeProject.documents.map((d) => ({
         id: d.id,
@@ -188,7 +202,7 @@ function WorkspaceApp() {
         date: d.date,
       }));
       const combined = [...existingAsRaw, ...rows];
-      reRunPipeline(activeProject, {}, combined, false);
+      await reRunPipeline(activeProject, {}, combined, false);
     }
     setActiveTab('dashboard');
   };
@@ -315,22 +329,54 @@ function WorkspaceApp() {
           </div>
         </div>
 
-        <div className="p-4 border-b border-slate-800/80">
-          <label htmlFor="sidebar-project" className="block text-[11px] font-medium text-slate-400 mb-1.5">
-            پروژه فعال
-          </label>
-          <select
-            id="sidebar-project"
-            value={activeProject.id}
-            onChange={(e) => setActiveProjectId(e.target.value)}
-            className="w-full text-xs border border-slate-700 rounded-lg px-2.5 py-2 bg-slate-900 text-slate-100 truncate focus:outline-none focus:ring-2 focus:ring-blue-500"
-          >
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+        <div className="p-4 border-b border-slate-800/80 space-y-3">
+          <div>
+            <label htmlFor="sidebar-project" className="block text-[11px] font-medium text-slate-400 mb-1.5">
+              پروژه فعال
+            </label>
+            <select
+              id="sidebar-project"
+              value={activeProject.id}
+              onChange={(e) => setActiveProjectId(e.target.value)}
+              className="w-full text-xs border border-slate-700 rounded-lg px-2.5 py-2 bg-slate-900 text-slate-100 truncate focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <div className="text-[11px] font-medium text-slate-400 mb-1.5">موتور پردازش فعال</div>
+            <div className="grid grid-cols-2 gap-1 p-1 bg-slate-900 rounded-lg border border-slate-800">
+              <button
+                type="button"
+                disabled={isProcessing}
+                onClick={() => handleSwitchEngineTier('light')}
+                className={`py-1.5 px-2 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                  activeProject.settings.engineTier !== 'smart'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                موتور سبک
+              </button>
+              <button
+                type="button"
+                disabled={isProcessing}
+                onClick={() => handleSwitchEngineTier('smart')}
+                className={`py-1.5 px-2 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                  activeProject.settings.engineTier === 'smart'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                هوشمند ParsBERT
+              </button>
+            </div>
+          </div>
         </div>
 
         <nav className="p-3 flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible flex-1" aria-label="منوی اصلی">
@@ -356,8 +402,10 @@ function WorkspaceApp() {
         </nav>
 
         <div className="hidden lg:block p-4 border-t border-slate-800/80 text-[11px] text-slate-400 space-y-1">
-          <div>پردازش محلی روی دستگاه کاربر</div>
-          <div className="tabular-nums text-slate-300 font-mono-num">
+          <div className="truncate text-slate-300">
+            {activeProject.metrics?.engineUsed || 'موتور سبک فارسی'}
+          </div>
+          <div className="tabular-nums font-mono-num">
             {toPersianDigits(activeProject.documents.length)} متن · {toPersianDigits(activeProject.topics.length)} موضوع
           </div>
         </div>
@@ -365,7 +413,7 @@ function WorkspaceApp() {
 
       {/* Main Analytical Workspace */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Clean 3-Zone Top Header Bar */}
+        {/* Clean Top Header Bar */}
         <header className="bg-white/95 backdrop-blur border-b border-slate-200 px-6 py-3.5 flex items-center justify-between gap-6 sticky top-0 z-20 no-print">
           <div className="min-w-0 flex items-center gap-2.5 text-sm">
             <span className="font-bold text-slate-900 whitespace-nowrap">{currentNavMeta.label}</span>
@@ -374,8 +422,12 @@ function WorkspaceApp() {
           </div>
 
           <div className="flex items-center gap-4 shrink-0">
-            <span className="hidden sm:inline text-xs text-slate-500 tabular-nums whitespace-nowrap">
-              حالت {activeProject.settings.processingMode === 'accurate' ? 'دقیق' : 'سبک'}
+            <span className="hidden md:inline text-xs text-slate-500 tabular-nums whitespace-nowrap">
+              {activeProject.settings.engineTier === 'smart'
+                ? activeProject.settings.smartModelId === 'parsbert_mlm'
+                  ? 'ParsBERT ONNX + MiniLM'
+                  : 'Persian BERT + MiniLM'
+                : `موتور سبک · ${activeProject.settings.processingMode === 'accurate' ? 'دقیق' : 'سریع'}`}
             </span>
             <button
               type="button"
@@ -384,12 +436,35 @@ function WorkspaceApp() {
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isProcessing ? 'animate-spin' : ''}`} />
-              بازتحلیل کامل پروژه
+              {isProcessing ? 'در حال پردازش...' : 'بازتحلیل کامل پروژه'}
             </button>
           </div>
         </header>
 
-        <main className="flex-1 p-6 lg:p-7 max-w-[1400px] w-full mx-auto">
+        <main className="flex-1 p-6 lg:p-7 max-w-[1400px] w-full mx-auto space-y-4">
+          {isProcessing && (
+            <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 text-xs text-blue-900 flex items-center justify-between gap-3">
+              <span>
+                {activeProject.settings.engineTier === 'smart'
+                  ? 'موتور هوشمند ترنسفورمر (ParsBERT / Persian BERT و تحلیلگر معنایی هیجان) در حال پردازش متون روی CPU است. در نخستین اجرا ممکن است دانلود مدل چند ثانیه زمان ببرد...'
+                  : 'در حال پیش‌پردازش و تحلیل متون فارسی...'}
+              </span>
+            </div>
+          )}
+
+          {engineError && (
+            <div className="bg-rose-50 border border-rose-200 rounded-xl px-4 py-3 text-xs text-rose-900 flex flex-wrap items-center justify-between gap-3">
+              <span>خطا در موتور هوشمند: {engineError}</span>
+              <button
+                type="button"
+                onClick={() => handleSwitchEngineTier('light')}
+                className="px-3 py-1 bg-white border border-rose-300 rounded-md text-rose-800 font-medium hover:bg-rose-100"
+              >
+                بازگشت به موتور سبک
+              </button>
+            </div>
+          )}
+
           <motion.div
             key={activeTab}
             initial={{ opacity: 0, y: 6 }}

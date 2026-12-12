@@ -6,7 +6,6 @@ import {
   EngineSettings,
   ProjectData,
   SentimentLabel,
-  SentimentModelType,
 } from '../types/farsiInsight';
 
 interface SentimentPageProps {
@@ -76,43 +75,107 @@ export const SentimentPage: React.FC<SentimentPageProps> = ({
         <div className="lg:col-span-7 bg-white border border-slate-200/90 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.04)] p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-semibold text-slate-900">انتخاب مدل تحلیل قطبیت احساسات</h2>
+              <h2 className="text-base font-semibold text-slate-900">انتخاب موتور و مدل تحلیل قطبیت احساسات</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                توجه: امتیاز اطمینان خروجی، شاخص شباهت/احتمال داخلی مدل است و لزوماً احتمال کالیبره‌شده صحت پیش‌بینی نیست.
+                موتور فعال: <strong>{project.metrics?.engineUsed || 'موتور سبک فارسی'}</strong> · امتیاز اطمینان، شاخص داخلی مدل است و لزوماً احتمال کالیبره‌شده نیست.
               </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-1 bg-slate-100 rounded-lg">
-            {(
-              [
-                {
-                  id: 'general_persian',
-                  title: 'مدل آماده و عمومی فارسی',
-                  desc: 'واژه‌نامه رسمی و محاوره‌ای + قواعد نفی و تقابل',
-                },
-                {
-                  id: 'custom_adapted',
-                  title: `مدل تطبیق‌یافته با داده‌های شما (${toPersianDigits(labeledCount)} برچسب)`,
-                  desc: 'ترکیب مدل پایه با Naive Bayes آموزش‌دیده روی برچسب‌های انسانی',
-                },
-              ] as Array<{ id: SentimentModelType; title: string; desc: string }>
-            ).map((m) => (
+          {/* Engine Tier Switcher */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1 bg-slate-100 rounded-lg">
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateSettings({
+                  ...project.settings,
+                  engineTier: 'light',
+                  sentimentModel: 'general_persian',
+                })
+              }
+              className={`text-right p-2.5 rounded-md transition-colors ${
+                project.settings.engineTier !== 'smart' &&
+                project.settings.sentimentModel === 'general_persian'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <div className="text-xs font-semibold">موتور سبک (عمومی فارسی)</div>
+              <div className="text-[11px] text-slate-500 mt-0.5">قواعد نحوی و واژه‌نامه محاوره</div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateSettings({
+                  ...project.settings,
+                  engineTier: 'light',
+                  sentimentModel: 'custom_adapted',
+                })
+              }
+              className={`text-right p-2.5 rounded-md transition-colors ${
+                project.settings.engineTier !== 'smart' &&
+                project.settings.sentimentModel === 'custom_adapted'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <div className="text-xs font-semibold">
+                تطبیق‌یافته ({toPersianDigits(labeledCount)} برچسب)
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">Naive Bayes روی برچسب‌های شما</div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateSettings({
+                  ...project.settings,
+                  engineTier: 'smart',
+                })
+              }
+              className={`text-right p-2.5 rounded-md transition-colors ${
+                project.settings.engineTier === 'smart'
+                  ? 'bg-white text-blue-800 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <div className="text-xs font-semibold">موتور هوشمند ParsBERT / BERT</div>
+              <div className="text-[11px] text-slate-500 mt-0.5">مدل عصبی ONNX کوانتیزه‌شده</div>
+            </button>
+          </div>
+
+          {project.settings.engineTier === 'smart' && (
+            <div className="flex flex-wrap items-center gap-3 text-xs pt-1">
+              <span className="text-slate-600 font-medium">مدل عصبی فعال:</span>
               <button
-                key={m.id}
                 type="button"
-                onClick={() => onUpdateSettings({ ...project.settings, sentimentModel: m.id })}
-                className={`text-right p-2.5 rounded-md transition-colors ${
-                  project.settings.sentimentModel === m.id
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                onClick={() =>
+                  onUpdateSettings({ ...project.settings, smartModelId: 'cinesense_persian_bert' })
+                }
+                className={`px-3 py-1 rounded-md border ${
+                  project.settings.smartModelId !== 'parsbert_mlm'
+                    ? 'border-blue-600 bg-blue-50 text-blue-900 font-semibold'
+                    : 'border-slate-200 text-slate-600'
                 }`}
               >
-                <div className="text-xs font-semibold">{m.title}</div>
-                <div className="text-[11px] text-slate-500 mt-0.5">{m.desc}</div>
+                Persian Sentiment BERT (CineSense)
               </button>
-            ))}
-          </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateSettings({ ...project.settings, smartModelId: 'parsbert_mlm' })
+                }
+                className={`px-3 py-1 rounded-md border ${
+                  project.settings.smartModelId === 'parsbert_mlm'
+                    ? 'border-blue-600 bg-blue-50 text-blue-900 font-semibold'
+                    : 'border-slate-200 text-slate-600'
+                }`}
+              >
+                ParsBERT Base (HooshvareLab ONNX)
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Custom Lexicon Builder */}

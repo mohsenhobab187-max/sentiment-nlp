@@ -16,6 +16,8 @@ import { runTopicModeling } from './topicModeling';
 
 export function getDefaultEngineSettings(): EngineSettings {
   return {
+    engineTier: 'light',
+    smartModelId: 'cinesense_persian_bert',
     processingMode: 'accurate',
     sentimentModel: 'general_persian',
     enableSentiment: true,
@@ -58,7 +60,6 @@ export function runAnalysisPipeline(params: PipelineRunParams): {
 
   const existingById = new Map(existingDocs.map((d) => [d.id, d]));
 
-  // Build base inputs either from rawRows or from existingDocs
   const inputs: Array<{ id: string; text: string; source: string; date: string }> = rawRows
     ? rawRows.map((r, idx) => ({
         id: r.id || `doc_${Date.now()}_${idx + 1}`,
@@ -73,7 +74,6 @@ export function runAnalysisPipeline(params: PipelineRunParams): {
         date: d.date,
       }));
 
-  // Pre-preprocess all inputs to gather tokens for adapted model & deduplication
   const preps = inputs.map((inp) => ({
     inp,
     prep: preprocessPersianText(inp.text, {
@@ -86,10 +86,15 @@ export function runAnalysisPipeline(params: PipelineRunParams): {
     annotations
   );
 
-  const seenHashes = new Map<string, string>(); // hash -> first docId
+  const seenHashes = new Map<string, string>();
   let skippedUnchanged = 0;
   let duplicatesDetected = 0;
   let invalidDetected = 0;
+
+  const lightEngineLabel =
+    settings.processingMode === 'accurate'
+      ? 'موتور سبک دقیق (قواعد فارسی + NMF دوگرمی)'
+      : 'موتور سبک فوری (قواعد فارسی + K-Means)';
 
   let analyzedDocs: AnalyzedDocument[] = preps.map(({ inp, prep }) => {
     if (prep.isEmptyOrInvalid) invalidDetected++;
@@ -107,7 +112,6 @@ export function runAnalysisPipeline(params: PipelineRunParams): {
       }
     }
 
-    // Skip re-analysis of unchanged document if not forced and existing doc matches hash
     const prev = existingById.get(inp.id);
     if (!forceReanalyze && prev && prev.contentHash === prep.contentHash && prev.isDuplicate === isDuplicate) {
       skippedUnchanged++;
@@ -115,17 +119,21 @@ export function runAnalysisPipeline(params: PipelineRunParams): {
     }
 
     const sentiment = settings.enableSentiment
-      ? analyzePersianSentiment(prep, {
-          modelType: settings.sentimentModel,
-          customLexicon,
-          adaptedModel,
-        })
+      ? {
+          ...analyzePersianSentiment(prep, {
+            modelType: settings.sentimentModel,
+            customLexicon,
+            adaptedModel,
+          }),
+          engineUsed: lightEngineLabel,
+        }
       : {
           label: 'خنثی' as const,
           confidence: 0,
           classScores: { مثبت: 0, منفی: 0, خنثی: 1, ترکیبی: 0 },
           explanation: 'موتور تحلیل قطبیت غیرفعال است.',
           isLowConfidence: false,
+          engineUsed: lightEngineLabel,
         };
 
     const emotions = settings.enableEmotion && !prep.isEmptyOrInvalid ? detectPersianEmotions(prep) : [];
@@ -179,8 +187,6 @@ export function runAnalysisPipeline(params: PipelineRunParams): {
   }
 
   const durationMs = Math.max(1, Math.round(performance.now() - startTime));
-
-  // Estimate memory footprint accurately based on active matrices, lexicon, and document structures
   const docBytes = analyzedDocs.length * (settings.processingMode === 'accurate' ? 4200 : 2100);
   const matrixBytes = settings.enableTopic
     ? analyzedDocs.length * (settings.processingMode === 'accurate' ? 220 * 8 * 2 : 120 * 8)
@@ -200,6 +206,40 @@ export function runAnalysisPipeline(params: PipelineRunParams): {
       durationMs,
       estimatedRamMb,
       lastRunAt: new Date().toISOString(),
+      engineUsed: lightEngineLabel,
     },
   };
+}
+
+export async function executeSmartOrLightPipeline(params: PipelineRunParams): Promise<{
+  documents: AnalyzedDocument[];
+  topics: TopicInfo[];
+  metrics: ProcessingMetrics;
+}> {
+  if (params.settings.engineTier === 'smart') {
+    const resp = await fetch('/api/analyze/smart', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        rawRows: params.rawRows,
+        existingDocs: params.existingDocs,
+        settings: params.settings,
+        customAspects: params.customAspects,
+        customLexicon: params.customLexicon,
+        annotations: params.annotations,
+      }),
+    });
+
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      throw new Error(data?.error || 'خطا در اجرای موتور هوشمند ترنسفورمر فارسی');
+    }
+    return {
+      documents: data.documents,
+      topics: data.topics,
+      metrics: data.metrics,
+    };
+  }
+
+  return runAnalysisPipeline(params);
 }
